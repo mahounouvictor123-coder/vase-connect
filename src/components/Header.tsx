@@ -13,6 +13,7 @@ interface HeaderProps {
   onSwitchUser?: (memberId: string) => void;
   onOpenInvite?: () => void;
   onOpenAddToHomeScreen?: () => void;
+  onOpenWelcomePortal?: () => void;
   allMembers?: UserProfile[];
   activeDelegation?: PastorDelegation | null;
 }
@@ -27,6 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSwitchUser = (_memberId: string) => {},
   onOpenInvite,
   onOpenAddToHomeScreen,
+  onOpenWelcomePortal,
   allMembers = [],
   activeDelegation,
 }) => {
@@ -283,6 +285,18 @@ export const Header: React.FC<HeaderProps> = ({
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#C59A27] text-slate-950 font-black">CHAIRE</span>
                       </button>
                     )}
+                    {onOpenWelcomePortal && (
+                      <button
+                        onClick={() => {
+                          onOpenWelcomePortal();
+                          setShowUserMenu(false);
+                        }}
+                        className="w-full text-left text-xs py-1.5 px-2 rounded-lg bg-amber-50/70 hover:bg-amber-100 text-[#0A3D36] font-bold flex items-center gap-1.5 border border-amber-200/50"
+                      >
+                        <Shield className="w-3.5 h-3.5 text-[#C59A27]" />
+                        <span>Portail Invité / Choix de Statut</span>
+                      </button>
+                    )}
                     {onOpenInvite && (
                       <button
                         onClick={() => {
@@ -351,13 +365,27 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
           ) : (
-            <button
-              onClick={onOpenAuth}
-              className="flex items-center gap-1.5 bg-[#0A3D36] hover:bg-[#0D473E] text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-xs transition-colors"
-            >
-              <LogIn className="w-3.5 h-3.5 text-[#C59A27]" />
-              <span>S'inscrire / Connexion</span>
-            </button>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {onOpenWelcomePortal && (
+                <button
+                  onClick={onOpenWelcomePortal}
+                  className="flex items-center gap-1.5 bg-[#C59A27] hover:bg-[#d8ab30] text-slate-950 text-xs font-black px-2.5 sm:px-3 py-1.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+                  title="Choisir votre statut : Responsable ou Membre"
+                >
+                  <Shield className="w-3.5 h-3.5 text-slate-950" />
+                  <span className="hidden sm:inline">Portail Invité</span>
+                  <span className="sm:hidden">Invité</span>
+                </button>
+              )}
+              <button
+                onClick={onOpenAuth}
+                className="flex items-center gap-1.5 bg-[#0A3D36] hover:bg-[#0D473E] text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-xs transition-colors cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5 text-[#E5B22F]" />
+                <span className="hidden sm:inline">S'inscrire / Connexion</span>
+                <span className="sm:hidden">Connexion</span>
+              </button>
+            </div>
           )}
         </div>
       </div>

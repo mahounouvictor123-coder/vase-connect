@@ -1395,15 +1395,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       >
                         {tribes.map((t) => (
                           <option key={t.id} value={t.id}>
-                            Tribu de {t.name} — Symbole : {t.symbol}
+                            Tribu de {t.name}
                           </option>
                         ))}
                       </select>
-                      {selectedTribeInfo && (
-                        <p className="text-[11px] text-slate-600 bg-white/70 p-2 rounded-xl border border-amber-200/60 italic">
-                          🦁 <strong>Bénédiction biblique :</strong> {selectedTribeInfo.biblicalMeaning}
-                        </p>
-                      )}
                     </div>
 
                     {/* 4. DÉPARTEMENTS DU MINISTÈRE (CHOIX DE 2 À 3 DÉPARTEMENTS) */}

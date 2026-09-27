@@ -387,10 +387,6 @@ export const TribesView: React.FC<TribesViewProps> = ({
                       )}
                     </div>
 
-                    <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                      {tribe.biblicalMeaning}
-                    </p>
-
                     {/* Dedicated Space for Tribe Leader (Matriarche ou Patriarche) */}
                     {leader && (
                       <div className="p-3 bg-amber-50/70 rounded-2xl border border-amber-200/80 flex items-center gap-3">

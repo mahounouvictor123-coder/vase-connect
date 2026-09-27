@@ -85,7 +85,16 @@ import {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('accueil');
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(MOCK_CURRENT_USER);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
+    try {
+      const saved = localStorage.getItem('vases_current_user');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.id) return parsed;
+      }
+    } catch {}
+    return null;
+  });
   const [members, setMembers] = useState<UserProfile[]>(MOCK_MEMBERS);
   const [products, setProducts] = useState<ProductItem[]>(MOCK_PRODUCTS);
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>(MOCK_OPPORTUNITIES);
@@ -96,7 +105,16 @@ export default function App() {
   const [selectedGateIdForView, setSelectedGateIdForView] = useState<InfluenceGateId | undefined>(undefined);
   const [selectedGateSubTabForView, setSelectedGateSubTabForView] = useState<'MEMBRES' | 'RESPONSABLE' | 'VISION' | undefined>(undefined);
   const [tribes, setTribes] = useState(INITIAL_TRIBES);
-  const [tribeMembers, setTribeMembers] = useState<TribeMember[]>(INITIAL_TRIBE_MEMBERS);
+  const [tribeMembers, setTribeMembers] = useState<TribeMember[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_tribe_members');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_TRIBE_MEMBERS;
+  });
   const [selectedTribeIdForView, setSelectedTribeIdForView] = useState<TribeId | undefined>(undefined);
   const [famillesHonneur, setFamillesHonneur] = useState<FamilleHonneur[]>(INITIAL_FAMILLES_HONNEUR);
   const [familleInscriptions, setFamilleInscriptions] = useState<FamilleHonneurInscription[]>(INITIAL_FAMILLE_INSCRIPTIONS);
@@ -110,7 +128,18 @@ export default function App() {
   const [targetRapportFormId, setTargetRapportFormId] = useState<string | undefined>(undefined);
   const [assistantPrompt, setAssistantPrompt] = useState<string | undefined>(undefined);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isInviteWelcomeModalOpen, setIsInviteWelcomeModalOpen] = useState(false);
+  const [isInviteWelcomeModalOpen, setIsInviteWelcomeModalOpen] = useState<boolean>(() => {
+    // Si l'utilisateur n'a pas encore validé son profil, présenter le guichet invité dès l'ouverture
+    try {
+      const hasOnboarded = localStorage.getItem('vases_user_onboarded');
+      const savedUser = localStorage.getItem('vases_current_user');
+      if (!hasOnboarded || !savedUser) {
+        return true;
+      }
+    } catch {}
+    return false;
+  });
+  const [inviteWelcomeInitialTab, setInviteWelcomeInitialTab] = useState<'RESPONSABLE' | 'MEMBRE' | undefined>(undefined);
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteEmailHint, setInviteEmailHint] = useState('siloestore44@gmail.com');
   const [isCreateAdModalOpen, setIsCreateAdModalOpen] = useState(false);
@@ -259,6 +288,44 @@ export default function App() {
     return INITIAL_DEPARTMENTS_DATA;
   });
 
+  // Fonction centrale de synchronisation en temps réel de tous les membres, tribus et départements
+  const syncAllCommunityData = async () => {
+    try {
+      const res = await fetch('/api/data/all');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.departments && Array.isArray(data.departments) && data.departments.length > 0) {
+        setDepartments(data.departments);
+        try {
+          localStorage.setItem('vases_departments', JSON.stringify(data.departments));
+        } catch {}
+      }
+      if (data.tribeMembers && Array.isArray(data.tribeMembers)) {
+        setTribeMembers(data.tribeMembers);
+        try {
+          localStorage.setItem('vases_tribe_members', JSON.stringify(data.tribeMembers));
+        } catch {}
+      }
+      if (data.tribes && Array.isArray(data.tribes)) {
+        setTribes(data.tribes);
+      }
+      if (data.members && Array.isArray(data.members) && data.members.length > 0) {
+        setMembers(data.members);
+      }
+      if (data.gateMembers && Array.isArray(data.gateMembers)) {
+        setGateMembers(data.gateMembers);
+      }
+      if (data.famillesHonneur && Array.isArray(data.famillesHonneur) && data.famillesHonneur.length > 0) {
+        setFamillesHonneur(data.famillesHonneur);
+      }
+      if (data.familleInscriptions && Array.isArray(data.familleInscriptions)) {
+        setFamilleInscriptions(data.familleInscriptions);
+      }
+    } catch {
+      // Ignoré en arrière-plan
+    }
+  };
+
   const handleAddDepartment = (newDept: DepartmentItem) => {
     setDepartments(prev => {
       const updated = [newDept, ...prev];
@@ -273,7 +340,9 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newDept),
-    }).catch(() => {});
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
   };
 
   const handleAddMemberToDepartment = (deptId: string, member: DepartmentMember) => {
@@ -281,14 +350,14 @@ export default function App() {
       const updated = prev.map(d => {
         if (d.id === deptId) {
           const currentList = d.membersList || [];
-          const existingIdx = currentList.findIndex(m => m.id === member.id);
+          const existingIdx = currentList.findIndex(m => m.id === member.id || (m.memberId && member.memberId && m.memberId === member.memberId));
           const newList = existingIdx !== -1
-            ? currentList.map((m, i) => i === existingIdx ? member : m)
+            ? currentList.map((m, i) => i === existingIdx ? { ...m, ...member } : m)
             : [member, ...currentList];
           return {
             ...d,
             membersList: newList,
-            memberCount: (d.memberCount || 0) + 1,
+            memberCount: newList.length,
           };
         }
         return d;
@@ -304,7 +373,9 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(member),
-    }).catch(() => {});
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
   };
 
   const handleUserLoginSuccess = (user: UserProfile) => {
@@ -504,6 +575,8 @@ export default function App() {
           } catch {}
           const firstAuthorized = foundDel.ongletsAutorises[0] || 'accueil';
           setActiveTab(firstAuthorized);
+          // Avant d'entrer directement, présenter l'invitation d'identification :
+          setIsInviteWelcomeModalOpen(true);
         }
       }
 
@@ -538,6 +611,26 @@ export default function App() {
     }
 
     window.addEventListener('popstate', handlePopState);
+
+    // Synchronisation initiale complète de toutes les entités (départements, tribus, membres)
+    syncAllCommunityData();
+
+    // Synchronisation continue en temps réel toutes les 3.5 secondes
+    // pour que chaque fois qu'un membre s'inscrit, tous les autres utilisateurs le voient immédiatement
+    const syncInterval = setInterval(() => {
+      syncAllCommunityData();
+    }, 3500);
+
+    const handleFocus = () => {
+      syncAllCommunityData();
+    };
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncAllCommunityData();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     // Fetch live Cœur d'Honneur (campagnes et demandes)
     fetch('/api/coeur-honneur/campagnes')
@@ -591,7 +684,12 @@ export default function App() {
       })
       .catch(() => {});
 
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      clearInterval(syncInterval);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   // Synchroniser l'ouverture de la modale campagne si demandée par URL et dès chargement des campagnes
@@ -720,12 +818,17 @@ export default function App() {
       const existsIndex = prev.findIndex(
         m => m.id === member.id || (m.userId === member.userId && m.tribeId === member.tribeId)
       );
+      let updated: TribeMember[];
       if (existsIndex >= 0) {
-        const copy = [...prev];
-        copy[existsIndex] = member;
-        return copy;
+        updated = [...prev];
+        updated[existsIndex] = { ...updated[existsIndex], ...member };
+      } else {
+        updated = [member, ...prev];
       }
-      return [member, ...prev];
+      try {
+        localStorage.setItem('vases_tribe_members', JSON.stringify(updated));
+      } catch {}
+      return updated;
     });
 
     // 2. If leader, update tribe's chief
@@ -767,7 +870,9 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(member),
-    }).catch(() => {});
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
   };
 
   const handleSaveFamille = (newFamille: FamilleHonneur) => {
@@ -900,6 +1005,11 @@ export default function App() {
       };
       handleSaveFamilleInscription(newInscription);
     }
+
+    // Déclencher une resynchronisation immédiate auprès du serveur
+    setTimeout(() => {
+      syncAllCommunityData();
+    }, 200);
   };
 
   const handleAddCulte = (newCulte: CulteResume) => {
@@ -1001,6 +1111,7 @@ export default function App() {
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenInvite={() => setIsInviteModalOpen(true)}
         onOpenAddToHomeScreen={() => setShowAddToHomeScreenModal(true)}
+        onOpenWelcomePortal={() => setIsInviteWelcomeModalOpen(true)}
         notifications={notifications}
         onClearNotifications={handleClearNotifications}
         onSwitchUser={handleSwitchUser}
@@ -1021,7 +1132,45 @@ export default function App() {
             } catch {}
             handleNavigateTab('accueil');
           }}
+          onOpenWelcomePortal={() => setIsInviteWelcomeModalOpen(true)}
         />
+      )}
+
+      {/* Bandeau d'accueil Invité permanent si l'utilisateur n'est pas encore identifié */}
+      {!currentUser && (
+        <div className="bg-gradient-to-r from-[#062722] via-[#0A3D36] to-[#12584E] text-white px-4 py-2.5 shadow-md border-b border-[#C59A27]/40 flex flex-col sm:flex-row items-center justify-between gap-2.5 animate-in fade-in">
+          <div className="flex items-center gap-2.5 text-center sm:text-left">
+            <span className="text-xl">🕊️</span>
+            <div>
+              <p className="text-xs font-bold text-[#F5DE98]">
+                Portail Invité Vases Connect • Vases d'Honneur Cotonou
+              </p>
+              <p className="text-[11px] text-emerald-100/90">
+                Avant d'entrer dans l'application, précisez si vous êtes Responsable ou Membre pour déverrouiller votre espace.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                setInviteWelcomeInitialTab('RESPONSABLE');
+                setIsInviteWelcomeModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C59A27] to-[#E5B22F] text-slate-950 font-black text-xs shadow-xs hover:scale-102 cursor-pointer transition-all flex items-center gap-1.5"
+            >
+              <span>👑 Je suis Responsable</span>
+            </button>
+            <button
+              onClick={() => {
+                setInviteWelcomeInitialTab('MEMBRE');
+                setIsInviteWelcomeModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs border border-white/20 cursor-pointer transition-all flex items-center gap-1.5"
+            >
+              <span>🤝 Je suis Membre</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Main Content Area */}
@@ -1348,10 +1497,20 @@ export default function App() {
         onPreviewInvite={() => setIsInviteWelcomeModalOpen(true)}
       />
 
-      {/* Invite Welcome Modal for Members Arriving via Link */}
+      {/* Invite Welcome Modal for Members and Responsables Arriving via Link */}
       <InviteWelcomeModal
         isOpen={isInviteWelcomeModalOpen}
         onClose={() => setIsInviteWelcomeModalOpen(false)}
+        initialDelegation={activeDelegation}
+        initialTab={inviteWelcomeInitialTab}
+        onActivateDelegation={(del) => {
+          setActiveDelegation(del);
+          try {
+            localStorage.setItem('vases_active_delegation', JSON.stringify(del));
+          } catch {}
+          const firstAuthorized = del.ongletsAutorises[0] || 'accueil';
+          handleNavigateTab(firstAuthorized);
+        }}
         onLoginSuccess={(user) => {
           handleUserLoginSuccess(user);
           setIsInviteWelcomeModalOpen(false);
@@ -1360,6 +1519,7 @@ export default function App() {
           handleRegisterMember(user, affiliation);
           setIsInviteWelcomeModalOpen(false);
         }}
+        onOpenAddToHomeScreen={() => setShowAddToHomeScreenModal(true)}
         defaultEmail={inviteEmailHint}
         tribes={tribes}
         departments={departments}

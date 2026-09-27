@@ -124,6 +124,12 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
     });
   }, [departments, searchQuery, activeCategoryFilter]);
 
+  // Active selected department (kept reactive with live departments updates)
+  const activeSelectedDept = useMemo(() => {
+    if (!selectedDept) return null;
+    return departments.find(d => d.id === selectedDept.id) || selectedDept;
+  }, [selectedDept, departments]);
+
   // Handle department created
   const handleDepartmentCreated = (newDept: DepartmentItem) => {
     if (onAddDepartment) {
@@ -136,18 +142,9 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
 
   // Handle member added
   const handleMemberAdded = (member: DepartmentMember) => {
-    if (selectedDept && onAddMemberToDepartment) {
-      onAddMemberToDepartment(selectedDept.id, member);
-    }
-    // Update local state of selectedDept
-    if (selectedDept) {
-      const currentList = selectedDept.membersList || [];
-      const updatedList = [member, ...currentList];
-      setSelectedDept({
-        ...selectedDept,
-        membersList: updatedList,
-        memberCount: (selectedDept.memberCount || 0) + 1,
-      });
+    const targetDept = activeSelectedDept || selectedDept;
+    if (targetDept && onAddMemberToDepartment) {
+      onAddMemberToDepartment(targetDept.id, member);
     }
     setShowAddMemberModal(false);
     showToast(`${member.prenom} ${member.nom} a été ajouté(e) au département !`);
@@ -159,9 +156,10 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
       showToast("Veuillez vous connecter pour rejoindre ce département.");
       return;
     }
-    if (!selectedDept) return;
+    const targetDept = activeSelectedDept || selectedDept;
+    if (!targetDept) return;
 
-    const alreadyMember = selectedDept.membersList?.some(
+    const alreadyMember = targetDept.membersList?.some(
       m => m.memberId === currentUser.id || m.telephone === currentUser.phone
     );
 
@@ -172,7 +170,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
 
     const newMember: DepartmentMember = {
       id: 'dm-' + Date.now(),
-      departmentId: selectedDept.id,
+      departmentId: targetDept.id,
       memberId: currentUser.id,
       nom: currentUser.lastName,
       prenom: currentUser.firstName,
@@ -198,25 +196,27 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
 
   // Filtered members in selected department modal
   const filteredDeptMembers = useMemo(() => {
-    if (!selectedDept || !selectedDept.membersList) return [];
-    if (!memberSearchQuery.trim()) return selectedDept.membersList;
+    const target = activeSelectedDept;
+    if (!target || !target.membersList) return [];
+    if (!memberSearchQuery.trim()) return target.membersList;
     const q = memberSearchQuery.toLowerCase();
-    return selectedDept.membersList.filter(
+    return target.membersList.filter(
       m =>
         m.nom.toLowerCase().includes(q) ||
         m.prenom.toLowerCase().includes(q) ||
         m.roleInDepartment.toLowerCase().includes(q) ||
         (m.competences && m.competences.some(c => c.toLowerCase().includes(q)))
     );
-  }, [selectedDept, memberSearchQuery]);
+  }, [activeSelectedDept, memberSearchQuery]);
 
   // Presence status for selected department members
   const deptPresenceStatus = useMemo(() => {
-    if (!selectedDept || !selectedDept.membersList || selectedDept.membersList.length === 0) {
+    const target = activeSelectedDept;
+    if (!target || !target.membersList || target.membersList.length === 0) {
       return { presents: [], absents: [], chronicAbsents: [], presenceRatio: 0, matchedRecordsMap: new Map() };
     }
-    return computeCompartmentPresence(selectedDept.membersList, presences, selectedSunday, allSundays);
-  }, [selectedDept, presences, selectedSunday, allSundays]);
+    return computeCompartmentPresence(target.membersList, presences, selectedSunday, allSundays);
+  }, [activeSelectedDept, presences, selectedSunday, allSundays]);
 
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -511,24 +511,24 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
       {/* ========================================================================= */}
       {/* FENÊTRE DÉTAILLÉE DU DÉPARTEMENT (MODAL COMPLET) */}
       {/* ========================================================================= */}
-      {selectedDept && (
+      {activeSelectedDept && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl w-full max-w-3xl my-6 p-5 sm:p-8 shadow-2xl border border-slate-100 text-slate-800 space-y-6">
             {/* Modal Header */}
             <div className="flex items-start justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                  {ICONS_MAP[selectedDept.iconName] || <Users className="w-6 h-6 text-[#0A3D36]" />}
+                  {ICONS_MAP[activeSelectedDept.iconName] || <Users className="w-6 h-6 text-[#0A3D36]" />}
                 </div>
                 <div>
                   <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 text-[#0A3D36] text-[10px] font-black uppercase tracking-wider mb-0.5">
                     <span>Fenêtre Officielle</span>
                   </div>
                   <h2 className="text-lg sm:text-xl font-black text-[#0A3D36]">
-                    {selectedDept.name}
+                    {activeSelectedDept.name}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {selectedDept.memberCount || selectedDept.membersList?.length || 0} membres engagés
+                    {activeSelectedDept.memberCount || activeSelectedDept.membersList?.length || 0} membres engagés
                   </p>
                 </div>
               </div>
@@ -544,7 +544,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
 
             {/* Description & Vision */}
             <div className="p-4 rounded-2xl bg-[#F8FAF9] border border-slate-200 text-xs sm:text-sm text-slate-700 leading-relaxed">
-              {selectedDept.description}
+              {activeSelectedDept.description}
             </div>
 
             {/* ========================================================================= */}
@@ -566,10 +566,10 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   <div className="relative">
                     <img
                       src={
-                        selectedDept.leaderPhoto ||
+                        activeSelectedDept.leaderPhoto ||
                         'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300&auto=format&fit=crop&q=80'
                       }
-                      alt={selectedDept.leaderName}
+                      alt={activeSelectedDept.leaderName}
                       className="w-14 h-14 rounded-2xl object-cover border-2 border-[#C59A27] shadow-xs"
                     />
                     <span className="absolute -bottom-1 -right-1 w-4 h-4 bg-[#0A3D36] text-[#C59A27] rounded-full text-[9px] font-black flex items-center justify-center">
@@ -578,14 +578,14 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   </div>
                   <div>
                     <span className="text-[10px] font-black uppercase text-[#C59A27] tracking-wider block">
-                      {selectedDept.leaderTitle || 'Responsable de Département'}
+                      {activeSelectedDept.leaderTitle || 'Responsable de Département'}
                     </span>
                     <h4 className="text-sm font-black text-slate-900">
-                      {selectedDept.leaderName}
+                      {activeSelectedDept.leaderName}
                     </h4>
-                    {selectedDept.leaderEmail && (
+                    {activeSelectedDept.leaderEmail && (
                       <p className="text-[11px] text-slate-500">
-                        {selectedDept.leaderEmail}
+                        {activeSelectedDept.leaderEmail}
                       </p>
                     )}
                   </div>
@@ -596,7 +596,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setTargetDeptForReport(selectedDept);
+                      setTargetDeptForReport(activeSelectedDept);
                       setIsLeaderGuardOpen(true);
                     }}
                     className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C59A27] text-slate-950 hover:bg-[#d4a936] text-xs font-black transition-all shadow-xs"
@@ -606,9 +606,9 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                     <span>Rapport au Pasteur 🔒</span>
                   </button>
 
-                  {selectedDept.leaderPhone && (
+                  {activeSelectedDept.leaderPhone && (
                     <a
-                      href={`tel:${selectedDept.leaderPhone.replace(/\s+/g, '')}`}
+                      href={`tel:${activeSelectedDept.leaderPhone.replace(/\s+/g, '')}`}
                       className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0A3D36] text-white hover:bg-[#135E54] text-xs font-bold transition-all shadow-xs"
                       title="Appeler le responsable"
                     >
@@ -618,8 +618,8 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   )}
 
                   <a
-                    href={`https://wa.me/${(selectedDept.leaderPhone || '+22997000000').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                      `Bonjour ${selectedDept.leaderTitle} ${selectedDept.leaderName}, je vous contacte au sujet du ${selectedDept.name}.`
+                    href={`https://wa.me/${(activeSelectedDept.leaderPhone || '+22997000000').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                      `Bonjour ${activeSelectedDept.leaderTitle} ${activeSelectedDept.leaderName}, je vous contacte au sujet du ${activeSelectedDept.name}.`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -630,9 +630,9 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                     <span>WhatsApp</span>
                   </a>
 
-                  {selectedDept.leaderEmail && (
+                  {activeSelectedDept.leaderEmail && (
                     <a
-                      href={`mailto:${selectedDept.leaderEmail}`}
+                      href={`mailto:${activeSelectedDept.leaderEmail}`}
                       className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs transition-colors"
                       title="Email au responsable"
                     >
@@ -651,7 +651,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                 <div>
                   <h3 className="text-xs font-black uppercase text-[#0A3D36] tracking-wider flex items-center gap-1.5">
                     <Users className="w-4 h-4 text-[#C59A27]" />
-                    <span>Membres du Département ({selectedDept.membersList?.length || 0})</span>
+                    <span>Membres du Département ({activeSelectedDept.membersList?.length || 0})</span>
                   </h3>
                   <p className="text-[11px] text-slate-500">
                     Fidèles actifs engagés dans les activités et missions de ce pôle.
@@ -684,7 +684,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36]">
                     <Calendar className="w-3.5 h-3.5 text-[#C59A27]" />
-                    <span>Pointage Dominical • Culte ({deptPresenceStatus.presents.length}/{selectedDept.membersList?.length || 0} présents)</span>
+                    <span>Pointage Dominical • Culte ({deptPresenceStatus.presents.length}/{activeSelectedDept.membersList?.length || 0} présents)</span>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -714,7 +714,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                         : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    Tous ({selectedDept.membersList?.length || 0})
+                    Tous ({activeSelectedDept.membersList?.length || 0})
                   </button>
 
                   <button
@@ -746,7 +746,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
               </div>
 
               {/* Local search in department members */}
-              {selectedDept.membersList && selectedDept.membersList.length > 3 && (
+              {activeSelectedDept.membersList && activeSelectedDept.membersList.length > 3 && (
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -847,7 +847,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                           {member.telephone && (
                             <a
                               href={`https://wa.me/${member.telephone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                `Bonjour ${member.prenom}, je te contacte au sujet du ${selectedDept.name}.`
+                                `Bonjour ${member.prenom}, je te contacte au sujet du ${activeSelectedDept.name}.`
                               )}`}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -890,7 +890,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   <span>Activités & Réunions</span>
                 </h4>
                 <ul className="space-y-1.5 text-xs text-slate-700">
-                  {selectedDept.activities.map((act, i) => (
+                  {activeSelectedDept.activities.map((act, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#C59A27] mt-1.5 shrink-0" />
                       <span>{act}</span>
@@ -906,7 +906,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                   <span>Annonces & Projets</span>
                 </h4>
                 <div className="space-y-1.5">
-                  {selectedDept.announcements.map((ann, i) => (
+                  {activeSelectedDept.announcements.map((ann, i) => (
                     <div
                       key={i}
                       className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex items-start gap-2"
@@ -924,7 +924,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const dept = selectedDept.name;
+                  const dept = activeSelectedDept.name;
                   setSelectedDept(null);
                   onOpenAssistantWithPrompt(
                     `Comment puis-je intégrer le ${dept} et quelles sont les exigences ?`
@@ -957,9 +957,9 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
       )}
 
       {/* Modal: Add Member to Department */}
-      {showAddMemberModal && selectedDept && (
+      {showAddMemberModal && activeSelectedDept && (
         <AddMemberToDepartmentModal
-          department={selectedDept}
+          department={activeSelectedDept}
           existingUsers={existingUsers}
           onClose={() => setShowAddMemberModal(false)}
           onMemberAdded={handleMemberAdded}

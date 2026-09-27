@@ -18,6 +18,7 @@ interface DelegatedAccessBannerProps {
   activeTab: string;
   onNavigateAuthorizedTab: (tabId: string) => void;
   onExitDelegation?: () => void;
+  onOpenWelcomePortal?: () => void;
 }
 
 export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
@@ -25,6 +26,7 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
   activeTab,
   onNavigateAuthorizedTab,
   onExitDelegation,
+  onOpenWelcomePortal,
 }) => {
   const [showAddToHomeModal, setShowAddToHomeModal] = useState(false);
 
@@ -69,6 +71,18 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenWelcomePortal && (
+              <button
+                onClick={onOpenWelcomePortal}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all cursor-pointer"
+                title="Revoir mon profil ou changer de statut (Responsable / Membre)"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#E5B22F]" />
+                <span className="hidden sm:inline">Mon Statut</span>
+                <span className="sm:hidden">Statut</span>
+              </button>
+            )}
+
             {/* BOUTON CLÉ : AJOUTER À L'ÉCRAN D'ACCUEIL AVEC LOGO VASES CONNECT */}
             <button
               onClick={() => setShowAddToHomeModal(true)}

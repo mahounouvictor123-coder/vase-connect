@@ -740,7 +740,7 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
                   >
                     {tribes.map(t => (
                       <option key={t.id} value={t.id}>
-                        Tribu {t.name} ({t.patriarchName})
+                        Tribu {t.name}
                       </option>
                     ))}
                   </select>

@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import { INITIAL_MEMBERS, INITIAL_PRODUCTS, INITIAL_OPPORTUNITIES, INITIAL_DEPARTMENTS, INITIAL_EVENTS, INITIAL_POSTS } from './src/data/mockData';
@@ -37,6 +38,65 @@ let cultesPresences: CultePresenceRecord[] = [...INITIAL_CULTE_PRESENCES];
 let coeurCampagnes: CoeurCampagneAide[] = [...INITIAL_COEUR_CAMPAGNES];
 let coeurDemandes: CoeurDemandeAide[] = [...INITIAL_COEUR_DEMANDES];
 
+// File-backed persistence to keep live data across server restarts
+const DB_FILE = path.join(process.cwd(), 'data-storage.json');
+
+function loadStore() {
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      const raw = fs.readFileSync(DB_FILE, 'utf-8');
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.members) && data.members.length > 0) members = data.members;
+      if (Array.isArray(data.departments) && data.departments.length > 0) departments = data.departments;
+      if (Array.isArray(data.tribes) && data.tribes.length > 0) tribes = data.tribes;
+      if (Array.isArray(data.tribeMembers) && data.tribeMembers.length > 0) tribeMembers = data.tribeMembers;
+      if (Array.isArray(data.gateMembers) && data.gateMembers.length > 0) gateMembers = data.gateMembers;
+      if (Array.isArray(data.famillesHonneur) && data.famillesHonneur.length > 0) famillesHonneur = data.famillesHonneur;
+      if (Array.isArray(data.familleInscriptions) && data.familleInscriptions.length > 0) familleInscriptions = data.familleInscriptions;
+      if (Array.isArray(data.cultesPresences) && data.cultesPresences.length > 0) cultesPresences = data.cultesPresences;
+      if (Array.isArray(data.coeurCampagnes) && data.coeurCampagnes.length > 0) coeurCampagnes = data.coeurCampagnes;
+      if (Array.isArray(data.coeurDemandes) && data.coeurDemandes.length > 0) coeurDemandes = data.coeurDemandes;
+      if (Array.isArray(data.cultesResumes) && data.cultesResumes.length > 0) cultesResumes = data.cultesResumes;
+      if (Array.isArray(data.rapportsSoumis) && data.rapportsSoumis.length > 0) rapportsSoumis = data.rapportsSoumis;
+      if (Array.isArray(data.rapportsSpeciaux) && data.rapportsSpeciaux.length > 0) rapportsSpeciaux = data.rapportsSpeciaux;
+      if (Array.isArray(data.products) && data.products.length > 0) products = data.products;
+      if (Array.isArray(data.opportunities) && data.opportunities.length > 0) opportunities = data.opportunities;
+      if (Array.isArray(data.posts) && data.posts.length > 0) posts = data.posts;
+    }
+  } catch (err) {
+    console.error('Erreur chargement data-storage.json:', err);
+  }
+}
+
+function saveStore() {
+  try {
+    const payload = {
+      members,
+      departments,
+      tribes,
+      tribeMembers,
+      gateMembers,
+      famillesHonneur,
+      familleInscriptions,
+      cultesPresences,
+      coeurCampagnes,
+      coeurDemandes,
+      cultesResumes,
+      rapportsSoumis,
+      rapportsSpeciaux,
+      products,
+      opportunities,
+      posts,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Erreur sauvegarde data-storage.json:', err);
+  }
+}
+
+loadStore();
+
 // Lazy initialize Gemini AI client
 let aiClient: GoogleGenAI | null = null;
 function getAIClient(): GoogleGenAI | null {
@@ -69,7 +129,16 @@ app.get('/api/data/all', (req, res) => {
     posts,
     gates: INFLUENCE_GATES,
     gateMembers,
+    tribes,
+    tribeMembers,
+    famillesHonneur,
+    familleInscriptions,
   });
+});
+
+// Members directory endpoint
+app.get('/api/members', (req, res) => {
+  res.json({ members });
 });
 
 // 12 Influence Gates endpoints (Pasteur Mohammed Sanogo)
@@ -100,6 +169,7 @@ app.post('/api/gates/members', (req, res) => {
   } else {
     gateMembers.unshift(profile);
   }
+  saveStore();
   res.json({ success: true, profile });
 });
 
@@ -124,10 +194,13 @@ app.post('/api/tribes/members', (req, res) => {
     member.id = 'tm-' + Date.now();
   }
   const existingIdx = tribeMembers.findIndex(
-    m => m.id === member.id || (m.userId === member.userId && m.tribeId === member.tribeId)
+    m => m.id === member.id ||
+      (m.userId && member.userId && m.userId === member.userId && m.tribeId === member.tribeId) ||
+      (member.numero && m.numero && m.numero.replace(/\s+/g, '') === member.numero.replace(/\s+/g, '') && m.tribeId === member.tribeId) ||
+      (member.nom && member.prenom && m.nom.toLowerCase().trim() === member.nom.toLowerCase().trim() && m.prenom.toLowerCase().trim() === member.prenom.toLowerCase().trim() && m.tribeId === member.tribeId)
   );
   if (existingIdx !== -1) {
-    tribeMembers[existingIdx] = member;
+    tribeMembers[existingIdx] = { ...tribeMembers[existingIdx], ...member };
   } else {
     tribeMembers.unshift(member);
   }
@@ -151,7 +224,8 @@ app.post('/api/tribes/members', (req, res) => {
     }
   }
 
-  res.json({ success: true, member });
+  saveStore();
+  res.json({ success: true, member, tribeMembersCount: tribeMembers.length });
 });
 
 // Departments endpoints
@@ -168,6 +242,7 @@ app.post('/api/departments', (req, res) => {
     newDept.membersList = [];
   }
   departments.unshift(newDept);
+  saveStore();
   res.json({ success: true, department: newDept });
 });
 
@@ -185,13 +260,21 @@ app.post('/api/departments/:id/members', (req, res) => {
   if (!dept.membersList) {
     dept.membersList = [];
   }
-  const existingIdx = dept.membersList.findIndex(m => m.id === member.id || (member.email && m.email === member.email));
+  const cleanPhone = (p?: string) => (p ? p.replace(/\s+/g, '') : '');
+  const existingIdx = dept.membersList.findIndex(m =>
+    m.id === member.id ||
+    (m.memberId && member.memberId && m.memberId === member.memberId) ||
+    (member.email && m.email && m.email.toLowerCase().trim() === member.email.toLowerCase().trim()) ||
+    (member.telephone && m.telephone && cleanPhone(m.telephone) === cleanPhone(member.telephone)) ||
+    (member.nom && member.prenom && m.nom.toLowerCase().trim() === member.nom.toLowerCase().trim() && m.prenom.toLowerCase().trim() === member.prenom.toLowerCase().trim())
+  );
   if (existingIdx !== -1) {
-    dept.membersList[existingIdx] = member;
+    dept.membersList[existingIdx] = { ...dept.membersList[existingIdx], ...member };
   } else {
-    dept.membersList.push(member);
-    dept.memberCount = (dept.memberCount || 0) + 1;
+    dept.membersList.unshift(member);
+    dept.memberCount = dept.membersList.length;
   }
+  saveStore();
   res.json({ success: true, member, department: dept });
 });
 
@@ -222,6 +305,7 @@ app.post('/api/familles-honneur', (req, res) => {
   } else {
     famillesHonneur.unshift(newFamille);
   }
+  saveStore();
   res.json({ success: true, famille: newFamille });
 });
 
@@ -250,6 +334,7 @@ app.post('/api/familles-honneur/inscriptions', (req, res) => {
     famillesHonneur[fIdx].membresInscritsCount = (famillesHonneur[fIdx].membresInscritsCount || 0) + 1;
   }
 
+  saveStore();
   res.json({ success: true, inscription });
 });
 
@@ -267,6 +352,7 @@ app.post('/api/coeur-honneur/campagnes', (req, res) => {
     nouvelleCampagne.id = `camp-${Date.now()}`;
   }
   coeurCampagnes.unshift(nouvelleCampagne);
+  saveStore();
   res.json({ success: true, campagne: nouvelleCampagne });
 });
 
@@ -287,6 +373,7 @@ app.post('/api/coeur-honneur/demandes', (req, res) => {
       coeurCampagnes[cIdx].nombreDemandesRecues = (coeurCampagnes[cIdx].nombreDemandesRecues || 0) + 1;
     }
   }
+  saveStore();
   res.json({ success: true, demande: nouvelleDemande });
 });
 
@@ -296,6 +383,7 @@ app.put('/api/coeur-honneur/demandes/:id', (req, res) => {
   const dIdx = coeurDemandes.findIndex(d => d.id === id);
   if (dIdx !== -1) {
     coeurDemandes[dIdx] = { ...coeurDemandes[dIdx], ...updatedData };
+    saveStore();
     res.json({ success: true, demande: coeurDemandes[dIdx] });
   } else {
     res.status(404).json({ error: 'Demande non trouvée' });
@@ -397,6 +485,7 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
 app.delete('/api/pastor/cultes-presences/:id', (req, res) => {
   const { id } = req.params;
   cultesPresences = cultesPresences.filter(p => p.id !== id);
+  saveStore();
   res.json({ success: true });
 });
 
@@ -406,6 +495,7 @@ app.post('/api/pastor/cultes', (req, res) => {
     newCulte.id = 'culte-' + Date.now();
   }
   cultesResumes.unshift(newCulte);
+  saveStore();
   res.json({ success: true, culte: newCulte });
 });
 
@@ -415,6 +505,7 @@ app.post('/api/pastor/templates', (req, res) => {
     newTemplate.id = 'tpl-' + Date.now();
   }
   rapportTemplates.push(newTemplate);
+  saveStore();
   res.json({ success: true, template: newTemplate });
 });
 
@@ -424,6 +515,7 @@ app.post('/api/pastor/rapports', (req, res) => {
     newRapport.id = 'rap-' + Date.now();
   }
   rapportsSoumis.unshift(newRapport);
+  saveStore();
   res.json({ success: true, rapport: newRapport });
 });
 
@@ -432,6 +524,7 @@ app.put('/api/pastor/rapports/:id', (req, res) => {
   const index = rapportsSoumis.findIndex(r => r.id === id);
   if (index !== -1) {
     rapportsSoumis[index] = { ...rapportsSoumis[index], ...req.body };
+    saveStore();
     res.json({ success: true, rapport: rapportsSoumis[index] });
   } else {
     res.status(404).json({ error: 'Rapport non trouvé' });
@@ -444,6 +537,7 @@ app.post('/api/pastor/speciaux', (req, res) => {
     newSpecial.id = 'spec-' + Date.now();
   }
   rapportsSpeciaux.unshift(newSpecial);
+  saveStore();
   res.json({ success: true, special: newSpecial });
 });
 
@@ -452,7 +546,21 @@ app.post('/api/members', (req, res) => {
   if (!newMember.id) {
     newMember.id = 'usr-' + Date.now();
   }
-  members.unshift(newMember);
+  const cleanPhone = (p?: string) => (p ? p.replace(/\s+/g, '') : '');
+  const existingIdx = members.findIndex(m =>
+    m.id === newMember.id ||
+    (m.email && newMember.email && m.email.toLowerCase().trim() === newMember.email.toLowerCase().trim()) ||
+    (m.phone && newMember.phone && cleanPhone(m.phone) === cleanPhone(newMember.phone)) ||
+    (m.firstName && m.lastName && newMember.firstName && newMember.lastName &&
+      m.firstName.toLowerCase().trim() === newMember.firstName.toLowerCase().trim() &&
+      m.lastName.toLowerCase().trim() === newMember.lastName.toLowerCase().trim())
+  );
+  if (existingIdx !== -1) {
+    members[existingIdx] = { ...members[existingIdx], ...newMember };
+  } else {
+    members.unshift(newMember);
+  }
+  saveStore();
   res.json({ success: true, member: newMember });
 });
 
@@ -461,6 +569,7 @@ app.put('/api/members/:id', (req, res) => {
   const index = members.findIndex(m => m.id === id);
   if (index !== -1) {
     members[index] = { ...members[index], ...req.body };
+    saveStore();
     res.json({ success: true, member: members[index] });
   } else {
     res.status(404).json({ error: 'Membre non trouvé' });

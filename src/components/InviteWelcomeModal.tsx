@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
   CheckCircle2,
@@ -17,6 +17,15 @@ import {
   Layers,
   AlertCircle,
   Compass,
+  Calendar,
+  Heart,
+  KeyRound,
+  Smartphone,
+  Shield,
+  Search,
+  Users,
+  Filter,
+  BadgeCheck,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -25,6 +34,8 @@ import {
   FamilleHonneur,
   DepartmentItem,
   TribeInfo,
+  PastorDelegation,
+  DelegationPortionType,
 } from '../types';
 import { INITIAL_TRIBES } from '../data/tribesData';
 import { INITIAL_DEPARTMENTS_DATA } from '../data/departmentsData';
@@ -34,9 +45,14 @@ import {
   detectInfluenceGate,
   matchFamilleHonneur,
   GRAND_COTONOU_QUARTIERS,
-  SUGGESTED_PROFESSIONS,
 } from '../utils/memberAffiliationUtils';
 import { RegisterAffiliationData } from './AuthModal';
+import {
+  getPastorDelegations,
+  savePastorDelegations,
+  generateRandomAccessCode,
+} from '../data/pastorDelegationsData';
+import { AddToHomeScreenModal } from './common/AddToHomeScreenModal';
 
 interface InviteWelcomeModalProps {
   isOpen: boolean;
@@ -46,10 +62,53 @@ interface InviteWelcomeModalProps {
     user: UserProfile,
     affiliation: RegisterAffiliationData
   ) => void;
+  onActivateDelegation?: (delegation: PastorDelegation) => void;
+  initialDelegation?: PastorDelegation | null;
+  initialTab?: 'RESPONSABLE' | 'MEMBRE';
+  onOpenAddToHomeScreen?: () => void;
   defaultEmail?: string;
   tribes?: TribeInfo[];
   departments?: DepartmentItem[];
   famillesHonneur?: FamilleHonneur[];
+}
+
+export type ResponsableCategory =
+  | 'ALL'
+  | 'DEPARTEMENT'
+  | 'TRIBU'
+  | 'FAMILLE'
+  | 'PRESENCES'
+  | 'COEUR'
+  | 'CODE';
+
+export interface ResponsableDirectoryItem {
+  id: string;
+  type: DelegationPortionType;
+  category: ResponsableCategory;
+  categoryBadge: string;
+  title: string;
+  roleName: string;
+  holderName: string;
+  phone: string;
+  email?: string;
+  description: string;
+  defaultOnglets: string[];
+  defaultPastorPortions: (
+    | 'inbox'
+    | 'cultes'
+    | 'templates'
+    | 'speciaux'
+    | 'presences'
+    | 'membres'
+    | 'responsables'
+    | 'cloisonnement'
+  )[];
+  prefixCode: string;
+  gradient: string;
+  icon: any;
+  associatedDeptId?: string;
+  associatedTribeId?: TribeId;
+  associatedQuartier?: string;
 }
 
 export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
@@ -57,84 +116,369 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   onClose,
   onLoginSuccess,
   onRegisterMember,
+  onActivateDelegation,
+  initialDelegation,
+  initialTab,
+  onOpenAddToHomeScreen,
   defaultEmail = 'siloestore44@gmail.com',
   tribes = INITIAL_TRIBES,
   departments = INITIAL_DEPARTMENTS_DATA,
   famillesHonneur = INITIAL_FAMILLES_HONNEUR,
 }) => {
-  const [email, setEmail] = useState(defaultEmail);
+  // Choix initial : 'RESPONSABLE' ou 'MEMBRE'
+  const [profileType, setProfileType] = useState<'RESPONSABLE' | 'MEMBRE'>(() => {
+    if (initialTab) return initialTab;
+    if (initialDelegation && initialDelegation.typePortion !== 'MEMBRE') {
+      return 'RESPONSABLE';
+    }
+    return 'MEMBRE';
+  });
+
+  const [showAddToHomeScreen, setShowAddToHomeScreen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isSigningIn, setIsSigningIn] = useState(false);
+
+  // ==========================================
+  // 1. ÉTAT DU MEMBRE (Nom, Prénom, Département, Tribu, Quartier)
+  // ==========================================
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('+229 97 00 11 22');
-  const [profession, setProfession] = useState('Développeur Web & Mobile');
-  const [customGateId, setCustomGateId] = useState<InfluenceGateId | ''>('');
-  const [showGateSelector, setShowGateSelector] = useState(false);
+  const [email, setEmail] = useState(defaultEmail);
+  const [profession, setProfession] = useState('Fidèle Vases d’Honneur');
   const [selectedTribe, setSelectedTribe] = useState<TribeId>('juda');
-  
-  // Multi-sélection : 2 à 3 départements
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>([
     departments[0]?.id || 'communication',
-    departments[1]?.id || 'jeunesse',
   ]);
-  
+  const [deptSearchQuery, setDeptSearchQuery] = useState('');
   const [quartier, setQuartier] = useState('Fidjrossè Plage / Akogbato');
   const [customQuartier, setCustomQuartier] = useState('');
-  const [isSigningIn, setIsSigningIn] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
 
-  // 1. Détection de la porte en temps réel
+  // ==========================================
+  // 2. ÉTAT DE LA FENÊTRE DES DIVERS RESPONSABLES
+  // ==========================================
+  const [respSearchQuery, setRespSearchQuery] = useState('');
+  const [selectedRespCategory, setSelectedRespCategory] = useState<ResponsableCategory>('ALL');
+  const [selectedRespId, setSelectedRespId] = useState<string>('resp-presences');
+
+  // Données du responsable sélectionné pour confirmation / édition
+  const [respFirstName, setRespFirstName] = useState('');
+  const [respLastName, setRespLastName] = useState('');
+  const [respPhone, setRespPhone] = useState('');
+  const [respCodeAcces, setRespCodeAcces] = useState('');
+
+  // Synchronisation avec initialDelegation si injecté depuis l'URL
+  useEffect(() => {
+    if (initialDelegation) {
+      if (initialDelegation.typePortion === 'MEMBRE') {
+        setProfileType('MEMBRE');
+      } else {
+        setProfileType('RESPONSABLE');
+        if (initialDelegation.codeAccesCourt) {
+          setRespCodeAcces(initialDelegation.codeAccesCourt);
+        }
+        if (initialDelegation.nomBeneficiaire) {
+          const parts = initialDelegation.nomBeneficiaire.split(' ');
+          setRespFirstName(parts[0] || '');
+          setRespLastName(parts.slice(1).join(' ') || '');
+        }
+        if (initialDelegation.telephoneBeneficiaire) {
+          setRespPhone(initialDelegation.telephoneBeneficiaire);
+        }
+      }
+    }
+  }, [initialDelegation]);
+
+  // CONSTRUCTION DU DIRECTOIRE COMPLET DES DIVERS RESPONSABLES (60+ RESPONSABILITÉS)
+  const allResponsables = useMemo<ResponsableDirectoryItem[]>(() => {
+    const list: ResponsableDirectoryItem[] = [];
+
+    // A. Responsable du Pointage des Présences au Culte
+    list.push({
+      id: 'resp-presences',
+      type: 'RESPONSABLE_PRESENCES',
+      category: 'PRESENCES',
+      categoryBadge: 'Cultes & Présences',
+      title: 'Responsable du Pointage des Présences au Culte',
+      roleName: 'Responsable du Pointage des Présences au Culte',
+      holderName: 'Équipe Pastorale des Cultes',
+      phone: '+229 97 00 77 22',
+      email: 'presences@vasesdhonneur.org',
+      description: 'Pointage dominical en direct (7h30 & 10h30), comptage des fidèles et bilans pastoraux.',
+      defaultOnglets: ['presence_culte', 'pastor'],
+      defaultPastorPortions: ['presences', 'cultes'],
+      prefixCode: 'VC-PRES',
+      gradient: 'from-emerald-600 to-teal-700',
+      icon: Calendar,
+    });
+
+    // B. Responsable Cœur d'Honneur (Diaconie & Social)
+    list.push({
+      id: 'resp-coeur-honneur',
+      type: 'RESPONSABLE_COEUR_HONNEUR',
+      category: 'COEUR',
+      categoryBadge: 'Diaconie & Social',
+      title: 'Responsable Cœur d’Honneur (Bienfaisance & Secours)',
+      roleName: 'Responsable Cœur d’Honneur (Action Sociale)',
+      holderName: 'ESPOIR TOGBE',
+      phone: '96 21 37 21',
+      email: 'coeur@vasesdhonneur.org',
+      description: 'Ce service manifeste de la compassion en faveur des fidèles qui vivent des situations difficultés, par des aides financières, scolaires, d’hébergement...',
+      defaultOnglets: ['coeur_honneur', 'pastor'],
+      defaultPastorPortions: ['templates', 'speciaux'],
+      prefixCode: 'VC-COEUR',
+      gradient: 'from-rose-600 to-pink-700',
+      icon: Heart,
+    });
+
+    // C. Responsables des 41 Départements & Ministères
+    departments.forEach((dept) => {
+      let icon = Briefcase;
+      let gradient = 'from-purple-600 to-indigo-700';
+
+      if (dept.id.includes('chantre') || dept.id.includes('louange')) {
+        gradient = 'from-amber-600 to-yellow-600';
+      } else if (dept.id.includes('com') || dept.id.includes('digital')) {
+        gradient = 'from-cyan-600 to-blue-700';
+      } else if (dept.id.includes('enfant') || dept.id.includes('bloom') || dept.id.includes('jeunesse')) {
+        gradient = 'from-pink-600 to-rose-700';
+      } else if (dept.id.includes('academie') || dept.id.includes('ecole')) {
+        gradient = 'from-emerald-700 to-teal-800';
+      }
+
+      list.push({
+        id: `resp-dept-${dept.id}`,
+        type: 'RESPONSABLE_DEPARTEMENT',
+        category: 'DEPARTEMENT',
+        categoryBadge: 'Département & Ministère',
+        title: `Responsable ${dept.name}`,
+        roleName: `Responsable ${dept.name}`,
+        holderName: dept.leaderName || 'Responsable désigné',
+        phone: dept.leaderPhone || '+229 97 00 00 00',
+        email: dept.leaderEmail || `${dept.id}@vasesdhonneur.org`,
+        description: dept.description,
+        defaultOnglets: ['accueil', 'opportunites', 'evenements'],
+        defaultPastorPortions: ['templates'],
+        prefixCode: 'VC-DEPT',
+        gradient,
+        icon,
+        associatedDeptId: dept.id,
+      });
+    });
+
+    // D. Patriarches / Responsables des 12 Tribus
+    tribes.forEach((tribe) => {
+      const leaderFullName =
+        typeof tribe.leader === 'object' && tribe.leader
+          ? `${tribe.leader.prenom || ''} ${tribe.leader.nom || ''}`.trim()
+          : (typeof tribe.leader === 'string' ? tribe.leader : `Patriarche ${tribe.name}`);
+      const leaderPhone =
+        typeof tribe.leader === 'object' && tribe.leader?.phone
+          ? tribe.leader.phone
+          : '+229 97 00 12 00';
+
+      list.push({
+        id: `resp-tribu-${tribe.id}`,
+        type: 'RESPONSABLE_TRIBU',
+        category: 'TRIBU',
+        categoryBadge: '12 Tribus Royales',
+        title: `Patriarche / Matriarche Tribu de ${tribe.name}`,
+        roleName: `Patriarche de la Tribu de ${tribe.name}`,
+        holderName: leaderFullName || `Patriarche ${tribe.name}`,
+        phone: leaderPhone,
+        description: `Supervision, mobilisation et communion fraternelle de la Tribu de ${tribe.name} (${tribe.biblicalMeaning}).`,
+        defaultOnglets: ['tribus', 'presence_culte'],
+        defaultPastorPortions: ['membres'],
+        prefixCode: 'VC-TRIBU',
+        gradient: 'from-amber-500 to-yellow-600',
+        icon: Crown,
+        associatedTribeId: tribe.id,
+      });
+    });
+
+    // E. Bergers des Familles d'Honneur (Cellules de maison)
+    famillesHonneur.forEach((famille) => {
+      const bergerFullName =
+        `${famille.bergerPrenom || ''} ${famille.bergerNom || ''}`.trim() || 'Berger de Cellule';
+      const famillePhone =
+        famille.bergerPhone || famille.bergerWhatsapp || '+229 97 00 33 00';
+      const familleDesc =
+        `Animation de la cellule de maison à ${famille.quartier} (${famille.commune || 'Cotonou'}), visites fraternelles et suivi des nouveaux.`;
+
+      list.push({
+        id: `resp-famille-${famille.id}`,
+        type: 'BERGER_FAMILLE',
+        category: 'FAMILLE',
+        categoryBadge: 'Cellule de Maison',
+        title: `Berger Famille d’Honneur ${famille.nom}`,
+        roleName: `Berger de Famille d’Honneur (${famille.quartier})`,
+        holderName: bergerFullName,
+        phone: famillePhone,
+        description: familleDesc,
+        defaultOnglets: ['familles_honneur', 'coeur_honneur'],
+        defaultPastorPortions: ['templates'],
+        prefixCode: 'VC-FAMILLE',
+        gradient: 'from-blue-600 to-indigo-700',
+        icon: Home,
+        associatedQuartier: famille.quartier,
+      });
+    });
+
+    // F. Mission Spéciale / Code d'Accès Pastoral
+    list.push({
+      id: 'resp-sur-mesure',
+      type: 'SUR_MESURE',
+      category: 'CODE',
+      categoryBadge: 'Chaire Pastorale',
+      title: 'Autre Mission Pastorale / Saisie de Code d’Accès',
+      roleName: 'Délégué Pastoral',
+      holderName: 'Mandataire Pastoral Spécial',
+      phone: '+229 97 00 00 00',
+      description: 'Code d’accès ou délégation confidentielle délivrée par le Pasteur Mohammad Sanogo.',
+      defaultOnglets: ['pastor', 'accueil'],
+      defaultPastorPortions: ['templates', 'inbox'],
+      prefixCode: 'VC-DELEG',
+      gradient: 'from-slate-700 to-slate-900',
+      icon: KeyRound,
+    });
+
+    return list;
+  }, [departments, tribes, famillesHonneur]);
+
+  // Filtrage de la fenêtre des responsables
+  const filteredResponsables = useMemo(() => {
+    let items = allResponsables;
+
+    if (selectedRespCategory !== 'ALL') {
+      items = items.filter((item) => item.category === selectedRespCategory);
+    }
+
+    if (respSearchQuery.trim()) {
+      const q = respSearchQuery.toLowerCase().trim();
+      items = items.filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          item.holderName.toLowerCase().includes(q) ||
+          item.phone.toLowerCase().includes(q) ||
+          item.description.toLowerCase().includes(q) ||
+          item.categoryBadge.toLowerCase().includes(q)
+      );
+    }
+
+    return items;
+  }, [allResponsables, selectedRespCategory, respSearchQuery]);
+
+  // Responsable actuellement sélectionné
+  const activeRespItem = useMemo(() => {
+    return (
+      allResponsables.find((r) => r.id === selectedRespId) ||
+      allResponsables[0]
+    );
+  }, [allResponsables, selectedRespId]);
+
+  // Met à jour les champs de saisie du responsable lors de la sélection
+  const handleSelectResponsable = (item: ResponsableDirectoryItem) => {
+    setSelectedRespId(item.id);
+    setErrorMessage('');
+
+    // Extraire prénom et nom
+    const parts = item.holderName.split(' ');
+    if (parts.length > 1) {
+      setRespFirstName(parts[0]);
+      setRespLastName(parts.slice(1).join(' '));
+    } else {
+      setRespFirstName(item.holderName);
+      setRespLastName('');
+    }
+
+    setRespPhone(item.phone);
+    if (!respCodeAcces || respCodeAcces.startsWith('VC-')) {
+      setRespCodeAcces(generateRandomAccessCode(item.prefixCode));
+    }
+  };
+
+  // Pré-remplir la première fois
+  useEffect(() => {
+    if (activeRespItem && !respFirstName) {
+      const parts = activeRespItem.holderName.split(' ');
+      setRespFirstName(parts[0] || 'Responsable');
+      setRespLastName(parts.slice(1).join(' ') || '');
+      setRespPhone(activeRespItem.phone);
+      if (!respCodeAcces) {
+        setRespCodeAcces(generateRandomAccessCode(activeRespItem.prefixCode));
+      }
+    }
+  }, [activeRespItem]);
+
+  // 1. Détection de la Porte d'Influence en temps réel pour le membre
   const detectedGateResult = useMemo(() => {
     return detectInfluenceGate(profession);
   }, [profession]);
 
-  const effectiveGateId: InfluenceGateId = (customGateId || detectedGateResult.gateId) as InfluenceGateId;
   const effectiveGate = useMemo(() => {
-    return INFLUENCE_GATES.find(g => g.id === effectiveGateId) || INFLUENCE_GATES[0];
-  }, [effectiveGateId]);
+    return (
+      INFLUENCE_GATES.find((g) => g.id === detectedGateResult.gateId) ||
+      INFLUENCE_GATES[0]
+    );
+  }, [detectedGateResult.gateId]);
 
-  // 2. Détection de la Famille d'Honneur en temps réel
+  // 2. Détection de la Famille d'Honneur en temps réel pour le membre
   const effectiveQuartier = quartier === 'AUTRE' ? customQuartier : quartier;
   const matchedFamille = useMemo(() => {
     return matchFamilleHonneur(effectiveQuartier, famillesHonneur);
   }, [effectiveQuartier, famillesHonneur]);
 
-  // 3. Infos Tribu
+  // 3. Infos Tribu sélectionnée
   const selectedTribeInfo = useMemo(() => {
-    return tribes.find(t => t.id === selectedTribe) || tribes[0];
+    return tribes.find((t) => t.id === selectedTribe) || tribes[0];
   }, [selectedTribe, tribes]);
 
-  if (!isOpen) return null;
+  // 4. Filtrage de la liste des départements pour le choix du membre
+  const filteredDepartmentsForMember = useMemo(() => {
+    if (!deptSearchQuery.trim()) return departments;
+    const q = deptSearchQuery.toLowerCase().trim();
+    return departments.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        d.description.toLowerCase().includes(q) ||
+        d.leaderName.toLowerCase().includes(q)
+    );
+  }, [departments, deptSearchQuery]);
 
-  // Toggle département : autorise entre 2 et 3 départements
+  // Toggle département : autorise 1 département principal (ou 2 max)
   const toggleDepartment = (deptId: string) => {
     setErrorMessage('');
     if (selectedDepartments.includes(deptId)) {
-      if (selectedDepartments.length <= 2) {
-        setErrorMessage('Vous devez choisir au minimum 2 départements de service.');
+      if (selectedDepartments.length <= 1) {
+        setErrorMessage('Vous devez choisir au minimum 1 département de service.');
         return;
       }
-      setSelectedDepartments(prev => prev.filter(id => id !== deptId));
+      setSelectedDepartments((prev) => prev.filter((id) => id !== deptId));
     } else {
-      if (selectedDepartments.length >= 3) {
-        setErrorMessage('Vous pouvez choisir au maximum 3 départements de service.');
-        return;
+      if (selectedDepartments.length >= 2) {
+        // Remplace le premier ou limite à 2
+        setSelectedDepartments([selectedDepartments[1], deptId]);
+      } else {
+        setSelectedDepartments((prev) => [...prev, deptId]);
       }
-      setSelectedDepartments(prev => [...prev, deptId]);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // ==========================================
+  // SOUMISSION EN TANT QUE MEMBRE / FIDÈLE
+  // ==========================================
+  const handleMemberSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstName.trim() || !lastName.trim()) {
-      setErrorMessage('Veuillez renseigner votre nom et prénom.');
+      setErrorMessage('Veuillez renseigner votre prénom et votre nom.');
       return;
     }
     if (!phone.trim()) {
       setErrorMessage('Veuillez renseigner votre numéro de téléphone.');
       return;
     }
-    if (selectedDepartments.length < 2 || selectedDepartments.length > 3) {
-      setErrorMessage('Veuillez choisir entre 2 et 3 départements de service (actuellement : ' + selectedDepartments.length + ').');
+    if (selectedDepartments.length === 0) {
+      setErrorMessage('Veuillez choisir votre département de service.');
       return;
     }
 
@@ -142,13 +486,15 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
     setIsSigningIn(true);
 
     setTimeout(() => {
-      const generatedId = 'usr-inv-' + Date.now();
-      const finalEmail = email || `${firstName.toLowerCase().trim()}.${lastName.toLowerCase().trim()}@gmail.com`;
+      const generatedId = 'usr-mbr-' + Date.now();
+      const finalEmail =
+        email ||
+        `${firstName.toLowerCase().trim()}.${lastName.toLowerCase().trim()}@gmail.com`;
       const finalQuartier = effectiveQuartier.trim() || 'Cotonou';
-      
+
       const chosenDeptNames = departments
-        .filter(d => selectedDepartments.includes(d.id))
-        .map(d => d.name);
+        .filter((d) => selectedDepartments.includes(d.id))
+        .map((d) => d.name);
       const primaryDeptName = chosenDeptNames[0] || 'Département';
       const primaryDeptId = selectedDepartments[0] || 'communication';
 
@@ -159,16 +505,20 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         phonePublic: true,
         addressPublic: false,
         proInfoPublic: true,
-        firstName: firstName.trim().charAt(0).toUpperCase() + firstName.trim().slice(1),
+        firstName:
+          firstName.trim().charAt(0).toUpperCase() + firstName.trim().slice(1),
         lastName: lastName.trim().toUpperCase(),
         photoUrl:
           'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
-        profession: profession.trim(),
-        bio: `Membre inscrit via invitation fraternelle. Profession : ${profession.trim()} • Quartier : ${finalQuartier}.`,
+        profession: profession.trim() || 'Fidèle Vases d’Honneur',
+        bio: `Membre officiel de Vases d’Honneur Cotonou. Quartier : ${finalQuartier} • Tribu : ${selectedTribeInfo?.name || 'Juda'} • Département : ${primaryDeptName}.`,
         city: 'Cotonou',
         country: 'Bénin',
-        skills: [profession.trim(), 'Engagement Fraternel'],
-        activities: [...chosenDeptNames, `Tribu de ${selectedTribeInfo?.name || 'Juda'}`],
+        skills: [profession.trim() || 'Membre actif', 'Service Fraternel'],
+        activities: [
+          ...chosenDeptNames,
+          `Tribu de ${selectedTribeInfo?.name || 'Juda'}`,
+        ],
         departmentId: primaryDeptId,
         departmentName: chosenDeptNames.join(', '),
         departmentIds: selectedDepartments,
@@ -186,15 +536,15 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
             userId: generatedId,
             gateId: effectiveGate.id,
             memberName: `${firstName.trim()} ${lastName.trim().toUpperCase()}`,
-            memberProfession: profession.trim(),
+            memberProfession: profession.trim() || 'Membre',
             memberPhoto:
               'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
             memberPhone: phone.trim(),
             memberCity: 'Cotonou',
             memberCountry: 'Bénin',
-            roleInGate: 'Professionnel / Cadre',
+            roleInGate: 'Fidèle & Acteur d’Impact',
             subSector: effectiveGate.keySubSectors[0] || profession.trim(),
-            visionImpact: `Membre inscrit via invitation dans la Porte ${effectiveGate.name}.`,
+            visionImpact: `Membre rattaché à la Porte ${effectiveGate.name}.`,
             skills: [profession.trim()],
             seekingCollaboration: true,
             openForMentoring: true,
@@ -205,7 +555,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         },
         quartier: finalQuartier,
         familleHonneurId: matchedFamille?.id,
-        completionScore: 95,
+        completionScore: 100,
         createdAt: new Date().toISOString(),
       };
 
@@ -217,6 +567,12 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         familleHonneurId: matchedFamille?.id,
       };
 
+      try {
+        localStorage.removeItem('vases_active_delegation');
+        localStorage.setItem('vases_user_onboarded', 'true');
+        localStorage.setItem('vases_current_user', JSON.stringify(newUser));
+      } catch {}
+
       if (onRegisterMember) {
         onRegisterMember(newUser, affiliation);
       } else {
@@ -225,403 +581,881 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
 
       setIsSigningIn(false);
       onClose();
-    }, 450);
+    }, 350);
   };
 
+  // ==========================================
+  // SOUMISSION EN TANT QUE RESPONSABLE
+  // ==========================================
+  const handleResponsableSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!respFirstName.trim() || !respLastName.trim()) {
+      setErrorMessage('Veuillez renseigner le prénom et le nom du responsable.');
+      return;
+    }
+    if (!respPhone.trim()) {
+      setErrorMessage('Veuillez renseigner votre numéro WhatsApp / Téléphone.');
+      return;
+    }
+
+    setErrorMessage('');
+    setIsSigningIn(true);
+
+    setTimeout(() => {
+      const generatedId = 'usr-resp-' + Date.now();
+      const fullName = `${respFirstName.trim().charAt(0).toUpperCase() + respFirstName.trim().slice(1)} ${respLastName.trim().toUpperCase()}`;
+      const code =
+        respCodeAcces.trim() || generateRandomAccessCode(activeRespItem.prefixCode);
+
+      // Entité associée
+      const finalEntite = activeRespItem.title;
+
+      // Création / Activation de la délégation pastorale
+      const newDelegation: PastorDelegation = {
+        id: initialDelegation?.id || 'del-resp-' + Date.now(),
+        nomBeneficiaire: fullName,
+        telephoneBeneficiaire: respPhone.trim(),
+        typePortion: activeRespItem.type,
+        titreRole: activeRespItem.roleName,
+        ongletsAutorises: activeRespItem.defaultOnglets,
+        portionsPastoralesAutorisees: activeRespItem.defaultPastorPortions,
+        entiteAssociee: finalEntite,
+        codeAccesCourt: code,
+        actif: true,
+        notesPastorales: `Accès Responsable validé via la Fenêtre des Responsables le ${new Date().toLocaleDateString('fr-FR')}.`,
+        dateCreation: new Date().toISOString(),
+      };
+
+      // Sauvegarde dans la liste des délégations
+      const allDels = getPastorDelegations();
+      const existingIdx = allDels.findIndex((d) => d.id === newDelegation.id);
+      let updatedDels: PastorDelegation[];
+      if (existingIdx >= 0) {
+        updatedDels = [...allDels];
+        updatedDels[existingIdx] = newDelegation;
+      } else {
+        updatedDels = [newDelegation, ...allDels];
+      }
+      savePastorDelegations(updatedDels);
+
+      // Stockage de la délégation active
+      try {
+        localStorage.setItem(
+          'vases_active_delegation',
+          JSON.stringify(newDelegation)
+        );
+        localStorage.setItem('vases_user_onboarded', 'true');
+      } catch {}
+
+      if (onActivateDelegation) {
+        onActivateDelegation(newDelegation);
+      }
+
+      // Création du profil utilisateur correspondant
+      const respUser: UserProfile = {
+        id: generatedId,
+        email: `${respFirstName.toLowerCase().trim()}.${respLastName.toLowerCase().trim()}@vasesdhonneur.org`,
+        phone: respPhone.trim(),
+        phonePublic: true,
+        addressPublic: false,
+        proInfoPublic: true,
+        firstName:
+          respFirstName.trim().charAt(0).toUpperCase() + respFirstName.trim().slice(1),
+        lastName: respLastName.trim().toUpperCase(),
+        photoUrl:
+          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
+        profession: activeRespItem.roleName,
+        bio: `Responsable officiel désigné. Entité : ${finalEntite} • Code d’accès : ${code}.`,
+        city: 'Cotonou',
+        country: 'Bénin',
+        skills: ['Leadership Pastoral', 'Coordination', 'Gouvernance'],
+        activities: [activeRespItem.roleName, finalEntite],
+        departmentId: activeRespItem.associatedDeptId || 'communication',
+        departmentName: finalEntite,
+        departmentIds: activeRespItem.associatedDeptId
+          ? [activeRespItem.associatedDeptId]
+          : ['communication'],
+        departmentNames: [finalEntite],
+        availableForOpportunities: true,
+        availableForMissions: true,
+        status: 'DISPONIBLE',
+        role: 'RESPONSABLE',
+        tribeId: activeRespItem.associatedTribeId || 'juda',
+        tribeRole:
+          activeRespItem.type === 'RESPONSABLE_TRIBU'
+            ? 'PATRIARCHE'
+            : 'MEMBRE',
+        influenceGates: ['gouvernance'],
+        gateProfiles: {},
+        quartier: activeRespItem.associatedQuartier || 'Cotonou',
+        completionScore: 100,
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        localStorage.setItem('vases_current_user', JSON.stringify(respUser));
+      } catch {}
+
+      onLoginSuccess(respUser);
+      setIsSigningIn(false);
+      onClose();
+    }, 400);
+  };
+
+  if (!isOpen) return null;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-slate-100 overflow-hidden text-slate-800 animate-in zoom-in-95 my-auto max-h-[96vh] flex flex-col">
-        {/* CARTE D'INVITATION FRATERNELLE OFFICIELLE (En-tête royal) */}
-        <div className="bg-gradient-to-br from-[#062722] via-[#0A3D36] to-[#12584E] p-5 sm:p-7 text-white relative text-center shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-full text-white/70 hover:text-white bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
-            aria-label="Fermer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <>
+      <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+        <div className="bg-white rounded-3xl w-full max-w-4xl shadow-2xl border-2 border-[#C59A27]/40 overflow-hidden text-slate-800 animate-in zoom-in-95 my-auto max-h-[96vh] flex flex-col">
+          {/* ======================================================== */}
+          {/* EN-TÊTE MAJESTUEUX : GUICHET D'ACCUEIL & ENTRÉE INVITÉ */}
+          {/* ======================================================== */}
+          <div className="bg-gradient-to-br from-[#062722] via-[#0A3D36] to-[#12584E] p-4 sm:p-6 text-white relative text-center shrink-0 border-b border-[#C59A27]/30">
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute top-3.5 right-3.5 p-2 rounded-full text-white/70 hover:text-white bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
+              title="Fermer ou continuer la visite"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
-          {/* Sceau & Bénédiction */}
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#C59A27]/25 border border-[#C59A27]/50 text-[#E5B22F] text-[11px] font-black uppercase tracking-wider mb-2 shadow-sm">
-            <span>🕊️ INVITATION FRATERNELLE OFFICIELLE</span>
+            {/* Logo officiel & Sceau */}
+            <div className="flex items-center justify-center gap-2 mb-2">
+              <img
+                src="/pwa-192x192.png"
+                alt="Logo Vases Connect"
+                className="w-10 h-10 rounded-2xl object-cover border-2 border-[#E5B22F] bg-[#0A3D36] shadow-md"
+              />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#C59A27]/25 border border-[#C59A27]/50 text-[#F5DE98] text-[11px] font-black uppercase tracking-wider">
+                <span>🕊️ GUICHET D'ACCUEIL & ENTRÉE INVITÉ</span>
+              </span>
+            </div>
+
+            <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+              Bienvenue sur Vases Connect • Cotonou
+            </h2>
+
+            <p className="text-xs sm:text-sm text-emerald-100/90 mt-1 max-w-xl mx-auto leading-relaxed">
+              Avant de rentrer dans l'application, veuillez préciser votre statut afin de déverrouiller votre espace dédié :
+            </p>
+
+            {/* SÉLECTEUR MAJEUR : 1. JE SUIS RESPONSABLE vs 2. JE SUIS MEMBRE */}
+            <div className="mt-4 max-w-lg mx-auto grid grid-cols-2 gap-2.5 p-1.5 rounded-2xl bg-black/35 border border-white/20">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileType('RESPONSABLE');
+                  setErrorMessage('');
+                }}
+                className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
+                  profileType === 'RESPONSABLE'
+                    ? 'bg-gradient-to-r from-[#C59A27] via-[#E5B22F] to-[#C59A27] text-slate-950 shadow-lg scale-102 ring-2 ring-[#E5B22F]/50 font-black'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span className="text-center font-black">1. Je suis Responsable</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileType('MEMBRE');
+                  setErrorMessage('');
+                }}
+                className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
+                  profileType === 'MEMBRE'
+                    ? 'bg-gradient-to-r from-[#C59A27] via-[#E5B22F] to-[#C59A27] text-slate-950 shadow-lg scale-102 ring-2 ring-[#E5B22F]/50 font-black'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <User className="w-4 h-4 shrink-0" />
+                <span className="text-center font-black">2. Je suis Membre / Fidèle</span>
+              </button>
+            </div>
           </div>
 
-          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-            Bienvenue dans la Famille Vases d'Honneur
-          </h2>
-
-          <p className="text-xs sm:text-sm text-emerald-100/90 mt-1 max-w-lg mx-auto leading-relaxed">
-            Vous avez reçu cette invitation pour rejoindre notre communauté. Renseignez votre fiche pour être officiellement rattaché(e) à vos <strong>4 sphères d'impact</strong>.
-          </p>
-
-          {/* 4 Piliers Visuels */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 pt-3 border-t border-white/15 text-left">
-            <div className="p-2 rounded-xl bg-white/10 border border-white/10">
-              <span className="text-[10px] text-[#C59A27] font-bold block uppercase">1. Tribu</span>
-              <span className="text-[11px] font-bold text-white">12 Tribus d'Israël</span>
-            </div>
-            <div className="p-2 rounded-xl bg-white/10 border border-white/10">
-              <span className="text-[10px] text-amber-300 font-bold block uppercase">2. Départements</span>
-              <span className="text-[11px] font-bold text-white">2 à 3 au choix</span>
-            </div>
-            <div className="p-2 rounded-xl bg-white/10 border border-white/10">
-              <span className="text-[10px] text-emerald-300 font-bold block uppercase">3. Porte d'Influence</span>
-              <span className="text-[11px] font-bold text-white">12 Portes de la Cité</span>
-            </div>
-            <div className="p-2 rounded-xl bg-white/10 border border-white/10">
-              <span className="text-[10px] text-teal-300 font-bold block uppercase">4. Quartier</span>
-              <span className="text-[11px] font-bold text-white">Famille d'Honneur</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Formulaire d'Inscription sous Invitation */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs">
+          {/* MESSAGE D'ERREUR ÉVENTUEL */}
           {errorMessage && (
-            <div className="p-3 rounded-2xl bg-rose-50 text-rose-700 font-bold border border-rose-200 flex items-center gap-2">
+            <div className="mx-4 sm:mx-6 mt-3 p-3 rounded-2xl bg-rose-50 text-rose-700 font-bold border border-rose-200 flex items-center gap-2 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          {/* 1. NOM & PRÉNOM */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">
-                Prénom <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <User className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  placeholder="Ex: David"
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">
-                Nom de famille <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                placeholder="Ex: Kouassi"
-                className="w-full px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white"
-              />
-            </div>
-          </div>
-
-          {/* 2. NUMÉRO DE TÉLÉPHONE & EMAIL */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">
-                Numéro de téléphone / WhatsApp <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Phone className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#0A3D36]" />
-                <input
-                  type="tel"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+229 97 00 11 22"
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-mono font-bold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white text-slate-900"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">
-                Adresse Email (optionnelle)
-              </label>
-              <div className="relative">
-                <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="votre.email@gmail.com"
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 3. TRIBU D'APPARTENANCE (TRIBUT) */}
-          <div className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/70 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-bold text-slate-800 flex items-center gap-1.5">
-                <Crown className="w-4 h-4 text-[#C59A27]" />
-                <span>Votre Tribu spirituelle d'appartenance <span className="text-rose-500">*</span></span>
-              </label>
-              <span className="text-[10px] text-amber-900 font-bold bg-amber-100 px-2 py-0.5 rounded-full">
-                12 Tribus d'Israël
-              </span>
-            </div>
-
-            <select
-              value={selectedTribe}
-              onChange={(e) => setSelectedTribe(e.target.value as TribeId)}
-              className="w-full px-3 py-2.5 bg-white rounded-xl border border-amber-300/80 text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-[#0A3D36]"
-            >
-              {tribes.map((t) => (
-                <option key={t.id} value={t.id}>
-                  Tribu de {t.name} — Symbole : {t.symbol} ({t.biblicalMeaning?.slice(0, 45)}...)
-                </option>
-              ))}
-            </select>
-
-            {selectedTribeInfo && (
-              <p className="text-[11px] text-slate-600 bg-white/80 p-2 rounded-xl border border-amber-200 italic">
-                🦁 <strong>Bénédiction :</strong> {selectedTribeInfo.biblicalMeaning}
-              </p>
-            )}
-          </div>
-
-          {/* 4. DÉPARTEMENTS DU MINISTÈRE (CHOIX DE 2 À 3 DÉPARTEMENTS) */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <label className="font-bold text-slate-800 flex items-center gap-1.5">
-                  <Church className="w-4 h-4 text-[#0A3D36]" />
-                  <span>Départements de service du Ministère <span className="text-rose-500">*</span></span>
-                </label>
-                <p className="text-[11px] text-slate-500">
-                  Sélectionnez <strong>2 à 3 départements</strong> dans lesquels vous souhaitez servir le Seigneur :
-                </p>
+          {/* ======================================================== */}
+          {/* BRANCHE 1 : LA FENÊTRE DES DIVERS RESPONSABLES S'AFFICHE */}
+          {/* ======================================================== */}
+          {profileType === 'RESPONSABLE' && (
+            <form onSubmit={handleResponsableSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs">
+              {/* Bandeau explicatif Responsable */}
+              <div className="bg-gradient-to-r from-amber-50/90 to-yellow-50/70 border border-amber-300/80 rounded-2xl p-3 sm:p-4 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center shrink-0 shadow-xs">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h4 className="font-black text-[#0A3D36] text-xs sm:text-sm">
+                    Fenêtre Officielle des Divers Responsables Vases d'Honneur
+                  </h4>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Retrouvez votre charge pastorale ou départementale ci-dessous. Cliquez sur votre carte pour charger automatiquement vos accès et déverrouiller votre portion pastorale autorisée.
+                  </p>
+                </div>
               </div>
 
-              {/* Compteur interactif */}
-              <div
-                className={`px-3 py-1 rounded-full text-[11px] font-black flex items-center gap-1.5 ${
-                  selectedDepartments.length < 2
-                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                    : selectedDepartments.length === 2
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                    : 'bg-[#C59A27]/20 text-[#0A3D36] border border-[#C59A27]/40'
-                }`}
-              >
-                <span>
-                  {selectedDepartments.length} / 3 choisis
-                </span>
-                {selectedDepartments.length >= 2 && <Check className="w-3.5 h-3.5" />}
-              </div>
-            </div>
-
-            {/* Grille des départements multi-sélection */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-              {departments.map((dept) => {
-                const isSelected = selectedDepartments.includes(dept.id);
-                const orderIndex = selectedDepartments.indexOf(dept.id);
-                return (
-                  <button
-                    key={dept.id}
-                    type="button"
-                    onClick={() => toggleDepartment(dept.id)}
-                    className={`p-2.5 rounded-xl border text-left flex items-start justify-between gap-2 transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#0A3D36]/10 border-[#0A3D36] shadow-xs'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2">
-                      <div
-                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-black transition-colors ${
-                          isSelected
-                            ? 'bg-[#0A3D36] text-[#C59A27]'
-                            : 'border border-slate-300 text-transparent bg-white'
-                        }`}
+              {/* BARRE DE RECHERCHE ET FILTRES DES RESPONSABLES */}
+              <div className="space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Rechercher un responsable, département ou rôle (ex: Orthia, Bloom, Esther, Espoir, Com...)"
+                      value={respSearchQuery}
+                      onChange={(e) => setRespSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-8 py-2 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden text-xs font-medium"
+                    />
+                    {respSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setRespSearchQuery('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                      </div>
-                      <div>
-                        <span
-                          className={`font-bold block text-xs ${
-                            isSelected ? 'text-[#0A3D36]' : 'text-slate-700'
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* FILTRES PAR CATÉGORIE DE RESPONSABLES */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px] no-scrollbar">
+                  <span className="text-slate-400 font-bold text-[10px] uppercase tracking-wider shrink-0 flex items-center gap-1 pl-1">
+                    <Filter className="w-3 h-3 text-[#C59A27]" />
+                    Filtres :
+                  </span>
+
+                  {[
+                    { key: 'ALL', label: `Tous (${allResponsables.length})` },
+                    { key: 'DEPARTEMENT', label: `🏛️ Départements (41)` },
+                    { key: 'TRIBU', label: `👑 12 Tribus (12)` },
+                    { key: 'FAMILLE', label: `🏡 Cellules (Familles)` },
+                    { key: 'PRESENCES', label: `📋 Cultes & Pointage` },
+                    { key: 'COEUR', label: `💖 Cœur d'Honneur` },
+                    { key: 'CODE', label: `🔑 Code Spécial` },
+                  ].map((cat) => (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => setSelectedRespCategory(cat.key as ResponsableCategory)}
+                      className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-all cursor-pointer ${
+                        selectedRespCategory === cat.key
+                          ? 'bg-[#0A3D36] text-[#E5B22F] shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* GRILLE DES CARTES DES DIVERS RESPONSABLES */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="font-black text-slate-800 uppercase tracking-wider">
+                    Sélectionnez votre Mandat de Responsable : <span className="text-rose-500">*</span>
+                  </label>
+                  <span className="text-slate-500 font-bold">
+                    {filteredResponsables.length} responsable(s) trouvé(s)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 sm:max-h-64 overflow-y-auto p-1 border border-slate-200 rounded-2xl bg-slate-50/50">
+                  {filteredResponsables.length === 0 ? (
+                    <div className="col-span-full py-8 text-center text-slate-400">
+                      <p className="font-bold text-xs">Aucun responsable ne correspond à votre recherche.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRespSearchQuery('');
+                          setSelectedRespCategory('ALL');
+                        }}
+                        className="mt-2 text-xs font-black text-[#0A3D36] underline cursor-pointer"
+                      >
+                        Réinitialiser les filtres
+                      </button>
+                    </div>
+                  ) : (
+                    filteredResponsables.map((item) => {
+                      const isSelected = selectedRespId === item.id;
+                      const Icon = item.icon;
+
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => handleSelectResponsable(item)}
+                          className={`p-2.5 rounded-xl border-2 transition-all cursor-pointer relative text-left flex flex-col justify-between ${
+                            isSelected
+                              ? 'bg-amber-50/90 border-[#C59A27] shadow-md ring-2 ring-[#C59A27]/25 scale-101'
+                              : 'bg-white hover:bg-slate-100/70 border-slate-200'
                           }`}
                         >
-                          {dept.name}
-                        </span>
-                        <span className="text-[10px] text-slate-400 line-clamp-1">
-                          {dept.description || 'Département de service'}
-                        </span>
-                      </div>
+                          <div className="flex items-start gap-2.5">
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-gradient-to-br ${item.gradient} text-white shadow-xs`}
+                            >
+                              <Icon className="w-4 h-4 text-white" />
+                            </div>
+
+                            <div className="flex-1 min-w-0 pr-4">
+                              <div className="flex items-center gap-1.5 mb-0.5">
+                                <span className="text-[9px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200">
+                                  {item.categoryBadge}
+                                </span>
+                              </div>
+                              <h5 className="font-black text-slate-900 text-xs leading-snug line-clamp-1">
+                                {item.title}
+                              </h5>
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="text-[10px] font-black text-[#0A3D36] flex items-center gap-1">
+                                  <BadgeCheck className="w-3 h-3 text-[#C59A27]" />
+                                  {item.holderName}
+                                </span>
+                                {item.phone && (
+                                  <span className="text-[10px] text-slate-500 font-mono">
+                                    📞 {item.phone}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+
+                          {isSelected && (
+                            <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center shadow-xs">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* RENSEIGNEMENTS DU RESPONSABLE SÉLECTIONNÉ */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-3">
+                <div className="flex items-center justify-between border-b border-amber-200/70 pb-2">
+                  <h4 className="font-black text-slate-900 text-xs flex items-center gap-2">
+                    <User className="w-4 h-4 text-[#C59A27]" />
+                    <span>Vos Informations de Responsable • {activeRespItem.title}</span>
+                  </h4>
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#0A3D36] text-[#E5B22F]">
+                    Portion : {activeRespItem.defaultOnglets.join(', ')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Prénom du Responsable <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ex: Jean-Luc"
+                      value={respFirstName}
+                      onChange={(e) => setRespFirstName(e.target.value)}
+                      className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Nom de Famille <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ex: KOUASSI"
+                      value={respLastName}
+                      onChange={(e) => setRespLastName(e.target.value)}
+                      className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Numéro WhatsApp / Téléphone <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="tel"
+                        required
+                        placeholder="+229 97 00 00 00"
+                        value={respPhone}
+                        onChange={(e) => setRespPhone(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium"
+                      />
                     </div>
+                  </div>
 
-                    {isSelected && (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-[#0A3D36] text-white shrink-0">
-                        #{orderIndex + 1}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <p className="text-[10px] text-slate-400 italic">
-              Vous serez immédiatement inscrit(e) comme membre actif dans chacun de ces {selectedDepartments.length} département(s).
-            </p>
-          </div>
-
-          {/* 5. PROFESSION & PORTE D'INFLUENCE DANS LA CITÉ */}
-          <div className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-bold text-slate-800 flex items-center gap-1.5">
-                <Briefcase className="w-4 h-4 text-[#C59A27]" />
-                <span>Profession & Porte d'Influence <span className="text-rose-500">*</span></span>
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowGateSelector(!showGateSelector)}
-                className="text-[11px] text-[#0A3D36] font-bold hover:underline cursor-pointer"
-              >
-                {showGateSelector ? 'Masquer liste manuelle' : 'Choisir une autre porte ?'}
-              </button>
-            </div>
-
-            <input
-              type="text"
-              required
-              list="invite-modal-professions"
-              value={profession}
-              onChange={(e) => {
-                setProfession(e.target.value);
-                if (customGateId) setCustomGateId('');
-              }}
-              placeholder="Ex: Développeur Web, Médecin, Juriste, Comptable, Enseignant..."
-              className="w-full px-3 py-2 bg-white rounded-xl border border-amber-300 text-xs font-semibold text-slate-900 focus:outline-hidden"
-            />
-            <datalist id="invite-modal-professions">
-              {SUGGESTED_PROFESSIONS.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-
-            {/* Carte de la Porte Détectée ou Choisie */}
-            <div className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-start gap-2.5 shadow-2xs">
-              <div className="w-8 h-8 rounded-lg bg-[#0A3D36] text-[#C59A27] flex items-center justify-center font-black text-xs shrink-0 mt-0.5">
-                {effectiveGate.number}
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] uppercase font-black text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">
-                    Porte Royale d'Impact
-                  </span>
-                  <span className="font-black text-slate-900 text-xs">
-                    Porte {effectiveGate.number} : {effectiveGate.name}
-                  </span>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Code d'Accès Pastoral (Généré ou reçu)
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        placeholder="Ex: VC-PRES-7721"
+                        value={respCodeAcces}
+                        onChange={(e) => setRespCodeAcces(e.target.value.toUpperCase())}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-mono uppercase"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  {detectedGateResult.explanation}
-                </p>
               </div>
-            </div>
 
-            {showGateSelector && (
-              <div className="pt-2 border-t border-amber-200 space-y-1">
-                <label className="text-[10px] font-bold text-slate-600 block">
-                  Sélectionner directement parmi les 12 Portes d'Influence du Royaume :
-                </label>
-                <select
-                  value={effectiveGateId}
-                  onChange={(e) => setCustomGateId(e.target.value as InfluenceGateId)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-800"
-                >
-                  {INFLUENCE_GATES.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      Porte {g.number} : {g.name} — {g.subTitle.slice(0, 45)}...
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          {/* 6. QUARTIER DE RÉSIDENCE & FAMILLE D'HONNEUR RATTACHÉE */}
-          <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-bold text-slate-800 flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-emerald-700" />
-                <span>Votre Quartier de résidence <span className="text-rose-500">*</span></span>
-              </label>
-              <span className="text-[10px] text-emerald-800 font-bold bg-emerald-100 px-2 py-0.5 rounded-full">
-                Cellule de Proximité
-              </span>
-            </div>
-
-            <select
-              value={quartier}
-              onChange={(e) => setQuartier(e.target.value)}
-              className="w-full px-3 py-2.5 bg-white rounded-xl border border-emerald-300 text-xs font-semibold text-slate-900 focus:outline-hidden"
-            >
-              {GRAND_COTONOU_QUARTIERS.map((q) => (
-                <option key={q.quartier} value={q.quartier}>
-                  {q.quartier} ({q.commune}) → {q.familleNom}
-                </option>
-              ))}
-              <option value="AUTRE">Autre quartier (saisir manuellement)...</option>
-            </select>
-
-            {quartier === 'AUTRE' && (
-              <input
-                type="text"
-                required
-                value={customQuartier}
-                onChange={(e) => setCustomQuartier(e.target.value)}
-                placeholder="Votre quartier spécifique (Ex: Houéyiho, Patte d'Oie, Tankpè...)"
-                className="w-full px-3 py-2 bg-white rounded-xl border border-emerald-300 text-xs font-semibold text-slate-900 focus:outline-hidden"
-              />
-            )}
-
-            {matchedFamille && (
-              <div className="p-2.5 rounded-xl bg-white border border-emerald-200 text-xs flex items-center gap-2.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-black shrink-0">
-                  <Home className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-900">Famille d'Honneur : {matchedFamille.nom}</span>
-                    <span className="text-[10px] px-1.5 py-0.2 bg-emerald-100 text-emerald-800 font-bold rounded">
-                      Rattaché
+              {/* BOUTON AJOUTER À L'ÉCRAN D'ACCUEIL */}
+              <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="Logo Vases Connect"
+                    className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
+                  />
+                  <div className="text-[11px]">
+                    <span className="font-black text-[#0A3D36] block">
+                      Installer sur l'écran d'accueil de votre téléphone
+                    </span>
+                    <span className="text-slate-500 text-[10px]">
+                      Pour retrouver l'application en plein écran avec le logo officiel
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-500 block">
-                    Berger : <strong>{matchedFamille.bergerNom}</strong> • Quartier : {matchedFamille.quartier}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenAddToHomeScreen) onOpenAddToHomeScreen();
+                    else setShowAddToHomeScreen(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>📲 Installer l'App</span>
+                </button>
+              </div>
+
+              {/* BOUTON DE VALIDATION RESPONSABLE */}
+              <button
+                type="submit"
+                disabled={isSigningIn}
+                className="w-full py-3.5 px-4 bg-gradient-to-r from-[#0A3D36] via-[#12584E] to-[#0A3D36] hover:from-[#062722] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-xl flex items-center justify-center gap-2 transition-all hover:scale-101 active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {isSigningIn ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Déverrouillage de votre portion responsable...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Valider ma Responsabilité & Déverrouiller mon Espace</span>
+                    <ArrowRight className="w-4 h-4 text-[#E5B22F]" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {/* ======================================================== */}
+          {/* BRANCHE 2 : LE MEMBRE CHOISIT DÉPARTEMENT, TRIBU, NOM, QUARTIER */}
+          {/* ======================================================== */}
+          {profileType === 'MEMBRE' && (
+            <form onSubmit={handleMemberSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs">
+              {/* Bandeau d'accueil fraternel Membre */}
+              <div className="bg-gradient-to-r from-emerald-50/90 to-teal-50/70 border border-emerald-300/80 rounded-2xl p-3 sm:p-4 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center shrink-0 shadow-xs">
+                  <User className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h4 className="font-black text-[#0A3D36] text-xs sm:text-sm">
+                    Fiche d'Inscription Officielle du Membre
+                  </h4>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Renseignez vos coordonnées, votre <strong>nom</strong>, votre <strong>département</strong>, votre <strong>tribu</strong> et votre <strong>quartier</strong> pour être officiellement rattaché(e) à votre assemblée locale Vases d'Honneur Cotonou.
+                  </p>
+                </div>
+              </div>
+
+              {/* 1. NOM ET PRÉNOM DU MEMBRE */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center gap-1.5 border-b border-slate-200/80 pb-1.5">
+                  <User className="w-4 h-4 text-[#C59A27]" />
+                  <span className="font-black text-slate-800 text-xs uppercase tracking-wider">
+                    1. Vos Nom et Prénom : <span className="text-rose-500">*</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Prénom <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <User className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ex: Samuel"
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Nom de Famille <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <User className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ex: ADJOVI"
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium uppercase"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Téléphone / WhatsApp */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Numéro WhatsApp / Téléphone <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="tel"
+                        required
+                        placeholder="+229 97 00 11 22"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Adresse Email (Optionnelle)
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="email"
+                        placeholder="votre.email@gmail.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. CHOISIT SON DÉPARTEMENT (41 DÉPARTEMENTS) */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Church className="w-4 h-4 text-[#C59A27]" />
+                    <span className="font-black text-slate-800 text-xs uppercase tracking-wider">
+                      2. Choisissez votre Département : <span className="text-rose-500">*</span>
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500">
+                    {selectedDepartments.length} sélectionné(s) • 41 départements disponibles
+                  </span>
+                </div>
+
+                {/* Recherche rapide du département */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Filtrer parmi les 41 départements (ex: Chantres, Bloom, Com, Baptême, Enfants, Âge d'Or...)"
+                    value={deptSearchQuery}
+                    onChange={(e) => setDeptSearchQuery(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] text-xs font-medium outline-hidden"
+                  />
+                </div>
+
+                {/* Grille des départements */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pt-1 p-1 bg-white rounded-xl border border-slate-200">
+                  {filteredDepartmentsForMember.map((dept) => {
+                    const isSelected = selectedDepartments.includes(dept.id);
+                    return (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        onClick={() => toggleDepartment(dept.id)}
+                        className={`p-2 rounded-xl text-left border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-[#0A3D36] text-white border-[#0A3D36] shadow-xs'
+                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Church
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isSelected ? 'text-[#E5B22F]' : 'text-slate-400'
+                            }`}
+                          />
+                          <div className="truncate">
+                            <span className="font-bold text-xs truncate block">{dept.name}</span>
+                            <span
+                              className={`text-[9px] block truncate ${
+                                isSelected ? 'text-emerald-200' : 'text-slate-400'
+                              }`}
+                            >
+                              Resp : {dept.leaderName}
+                            </span>
+                          </div>
+                        </div>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#E5B22F] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Aperçu du département choisi */}
+                {selectedDepartments.length > 0 && (
+                  <div className="p-2 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-slate-700">
+                    <span className="font-bold text-[#0A3D36] block">
+                      Département principal retenu :{' '}
+                      {departments.find((d) => d.id === selectedDepartments[0])?.name}
+                    </span>
+                    <span className="text-slate-500 text-[10px]">
+                      {departments.find((d) => d.id === selectedDepartments[0])?.description}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. CHOISIT SA TRIBU (12 TRIBUS D'ISRAËL) */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Crown className="w-4 h-4 text-[#C59A27]" />
+                    <span className="font-black text-slate-800 text-xs uppercase tracking-wider">
+                      3. Choisissez votre Tribu : <span className="text-rose-500">*</span>
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100/70 px-2 py-0.5 rounded-full">
+                    12 Tribus d'Israël
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 max-h-36 overflow-y-auto p-1 bg-white rounded-xl border border-slate-200">
+                  {tribes.map((tribe) => {
+                    const isSelected = selectedTribe === tribe.id;
+                    return (
+                      <button
+                        key={tribe.id}
+                        type="button"
+                        onClick={() => setSelectedTribe(tribe.id)}
+                        className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-[#0A3D36] text-white border-[#0A3D36] shadow-xs ring-1 ring-[#C59A27]'
+                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <span className="font-black text-xs truncate">
+                          {tribe.name}
+                        </span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#E5B22F] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. RENSEIGNE SON QUARTIER ET RATTACHEMENT CELLULE DE MAISON */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-[#C59A27]" />
+                    <span className="font-black text-[#0A3D36] text-xs uppercase tracking-wider">
+                      4. Renseignez votre Quartier de Résidence : <span className="text-rose-500">*</span>
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded-full">
+                    Rattachement Cellule
+                  </span>
+                </div>
+
+                <select
+                  value={quartier}
+                  onChange={(e) => setQuartier(e.target.value)}
+                  className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] font-bold text-xs"
+                >
+                  {GRAND_COTONOU_QUARTIERS.map((q) => (
+                    <option key={`${q.commune}-${q.quartier}`} value={q.quartier}>
+                      {q.quartier} ({q.commune}) → {q.familleNom}
+                    </option>
+                  ))}
+                  <option value="AUTRE">Autre quartier non listé...</option>
+                </select>
+
+                {quartier === 'AUTRE' && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Tapez le nom de votre quartier précis (ex: Cocotomey, Pahou, Abomey-Calavi...)"
+                    value={customQuartier}
+                    onChange={(e) => setCustomQuartier(e.target.value)}
+                    className="w-full px-3 py-2 bg-white rounded-xl border border-amber-300 text-xs font-medium"
+                  />
+                )}
+
+                {/* Détection dynamique de la Famille d'Honneur (Cellule de maison) */}
+                <div className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Home className="w-4 h-4 text-[#C59A27] shrink-0" />
+                    <div>
+                      <span className="text-[10px] text-slate-500 block uppercase font-bold">
+                        Votre Famille d'Honneur (Cellule de Maison) la plus proche :
+                      </span>
+                      <span className="font-black text-[#0A3D36] text-xs">
+                        {matchedFamille?.nom || 'Famille d’Honneur Centrale'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+                    {matchedFamille?.bergerNom
+                      ? `Berger : ${matchedFamille.bergerPrenom || ''} ${matchedFamille.bergerNom}`.trim()
+                      : 'Assignation auto'}
                   </span>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* BOUTON DE VALIDATION SOUS INVITATION */}
-          <div className="pt-2">
+              {/* 5. PROFESSION & PORTE D'INFLUENCE (Détection automatique) */}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                <label className="font-bold text-slate-700 block mb-1">
+                  Profession / Activité (Porte d'Influence de la Cité)
+                </label>
+                <div className="relative">
+                  <Briefcase className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Ex: Comptable, Enseignant, Commerçant, Étudiant..."
+                    value={profession}
+                    onChange={(e) => setProfession(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden text-xs"
+                  />
+                </div>
+                <div className="mt-2 text-[10px] text-slate-500 flex items-center gap-1.5">
+                  <Compass className="w-3 h-3 text-[#C59A27]" />
+                  <span>
+                    Porte d'influence identifiée : <strong>{effectiveGate.name}</strong> ({effectiveGate.icon})
+                  </span>
+                </div>
+              </div>
+
+              {/* BOUTON AJOUTER À L'ÉCRAN D'ACCUEIL */}
+              <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="Logo Vases Connect"
+                    className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
+                  />
+                  <div className="text-[11px]">
+                    <span className="font-black text-[#0A3D36] block">
+                      Installer l'application sur l'écran d'accueil
+                    </span>
+                    <span className="text-slate-500 text-[10px]">
+                      Icône avec logo officiel Vases Connect sur votre smartphone
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenAddToHomeScreen) onOpenAddToHomeScreen();
+                    else setShowAddToHomeScreen(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>📲 Installer l'App</span>
+                </button>
+              </div>
+
+              {/* BOUTON DE VALIDATION MEMBRE */}
+              <button
+                type="submit"
+                disabled={isSigningIn}
+                className="w-full py-3.5 px-4 bg-gradient-to-r from-[#0A3D36] via-[#12584E] to-[#0A3D36] hover:from-[#062722] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-xl flex items-center justify-center gap-2 transition-all hover:scale-101 active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {isSigningIn ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Création de votre fiche membre officiel...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Valider mon Inscription & Entrer dans l'Église</span>
+                    <ArrowRight className="w-4 h-4 text-[#E5B22F]" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {/* PIED DE MODALE : VISITE EN MODE SIMPLE INVITÉ */}
+          <div className="p-3 bg-slate-50 border-t border-slate-200/80 text-center flex items-center justify-between text-xs px-4">
+            <span className="text-slate-500 text-[11px]">
+              Vases d'Honneur Cotonou • Église Locale
+            </span>
             <button
-              type="submit"
-              disabled={isSigningIn}
-              className="w-full py-4 px-4 bg-gradient-to-r from-[#0A3D36] via-[#0D473E] to-[#12584E] hover:from-[#062722] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-lg flex items-center justify-center gap-2 transition-all hover:scale-101 active:scale-98 cursor-pointer"
+              type="button"
+              onClick={onClose}
+              className="text-[#0A3D36] hover:underline font-bold text-[11px] cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4 text-[#C59A27]" />
-              <span>
-                {isSigningIn
-                  ? 'Enregistrement de votre inscription et des départements...'
-                  : 'Accepter l\'Invitation & Valider mon Inscription'}
-              </span>
-              <ArrowRight className="w-4 h-4 text-[#C59A27]" />
+              Découvrir en invité simple &rarr;
             </button>
-            <p className="text-[11px] text-center text-slate-400 mt-2">
-              En validant, vous êtes immédiatement actif(ve) dans vos 2 à 3 départements, votre tribu, votre porte d'influence et votre famille d'honneur.
-            </p>
           </div>
-        </form>
+        </div>
       </div>
-    </div>
+
+      {/* Modal PWA autonome */}
+      {showAddToHomeScreen && (
+        <AddToHomeScreenModal
+          isOpen={showAddToHomeScreen}
+          onClose={() => setShowAddToHomeScreen(false)}
+          customTitle="Vases Connect Officiel"
+        />
+      )}
+    </>
   );
 };
