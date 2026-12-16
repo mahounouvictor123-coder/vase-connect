@@ -158,7 +158,7 @@ export default function App() {
     } catch {}
     return false;
   });
-  const [inviteWelcomeInitialTab, setInviteWelcomeInitialTab] = useState<'RESPONSABLE' | 'MEMBRE' | undefined>(undefined);
+  const [inviteWelcomeInitialTab, setInviteWelcomeInitialTab] = useState<'PASTEUR' | 'RESPONSABLE' | 'MEMBRE' | undefined>(undefined);
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteEmailHint, setInviteEmailHint] = useState('siloestore44@gmail.com');
   const [isCreateAdModalOpen, setIsCreateAdModalOpen] = useState(false);
@@ -1471,19 +1471,28 @@ export default function App() {
                 Portail Invité Vases Connect • Vases d'Honneur Cotonou
               </p>
               <p className="text-[11px] text-emerald-100/90">
-                Avant d'entrer dans l'application, précisez si vous êtes Responsable ou Membre pour déverrouiller votre espace.
+                Avant d'entrer dans l'application, précisez si vous êtes Pasteur (Samuel YOMO), Responsable ou Membre pour déverrouiller votre espace.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                setInviteWelcomeInitialTab('PASTEUR');
+                setIsInviteWelcomeModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C59A27] to-[#E5B22F] text-slate-950 font-black text-xs shadow-xs hover:scale-102 cursor-pointer transition-all flex items-center gap-1.5"
+            >
+              <span>👑 Pasteur · Samuel YOMO</span>
+            </button>
             <button
               onClick={() => {
                 setInviteWelcomeInitialTab('RESPONSABLE');
                 setIsInviteWelcomeModalOpen(true);
               }}
-              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C59A27] to-[#E5B22F] text-slate-950 font-black text-xs shadow-xs hover:scale-102 cursor-pointer transition-all flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs border border-[#C59A27]/50 cursor-pointer transition-all flex items-center gap-1.5"
             >
-              <span>👑 Je suis Responsable</span>
+              <span>🛡️ Je suis Responsable</span>
             </button>
             <button
               onClick={() => {
@@ -1854,6 +1863,9 @@ export default function App() {
         onLoginSuccess={(user) => {
           handleUserLoginSuccess(user);
           setIsInviteWelcomeModalOpen(false);
+          if (user.role === 'PASTEUR') {
+            handleNavigateTab('pastor');
+          }
         }}
         onRegisterMember={(user, affiliation) => {
           handleRegisterMember(user, affiliation);

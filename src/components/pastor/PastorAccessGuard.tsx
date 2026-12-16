@@ -73,11 +73,11 @@ export const PastorAccessGuard: React.FC<PastorAccessGuardProps> = ({
             </div>
 
             <h2 className="text-2xl font-black text-white">
-              Espace Réservé au Pasteur Principal
+              Espace Réservé au Pasteur Samuel YOMO
             </h2>
 
             <p className="text-xs text-emerald-100/90 max-w-sm">
-              Chaire Pastorale • Rapports Confidentiels • Direction Spirituelle
+              Chaire Pastorale • Pasteur Principal Samuel YOMO • Direction Spirituelle
             </p>
           </div>
         </div>

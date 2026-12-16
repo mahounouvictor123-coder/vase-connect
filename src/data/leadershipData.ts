@@ -23,12 +23,12 @@ export const INITIAL_LEADERSHIP_ACCOUNTS: LeadershipAccount[] = [
     category: 'PASTEUR',
     title: 'Pasteur Principal',
     targetName: 'Chaire Pastorale & Direction de l\'Église',
-    holderName: 'Pasteur Mohammed Sanogo',
-    phone: '+225 07 00 00 00 00',
+    holderName: 'Pasteur Samuel YOMO',
+    phone: '+229 97 00 00 00',
     email: 'pasteur@vasesdhonneur.ci',
     passcode: '7777',
     photoUrl: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
-    description: 'Accès exclusif à la vision d\'ensemble, rapports consolidés, résumés de cultes, annuaire confidentiel des fidèles et alertes urgentes.',
+    description: 'Accès exclusif du Pasteur Samuel YOMO à la vision d\'ensemble, rapports consolidés, résumés de cultes, annuaire confidentiel des fidèles et alertes urgentes.',
   },
 
   // 2. Chefs de Tribus (Patriarches & Matriarches)
@@ -681,7 +681,7 @@ export function registerPastorAccount(
           ...acc,
           holderName: pastorDetails?.firstName && pastorDetails?.lastName
             ? `${pastorDetails.firstName} ${pastorDetails.lastName}`
-            : 'Pasteur Mohammed Sanogo',
+            : 'Pasteur Samuel YOMO',
           phone: pastorDetails?.phone || acc.phone,
           email: pastorDetails?.email || acc.email,
           passcode: cleanPass,

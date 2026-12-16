@@ -314,7 +314,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         respAccessCode.trim() === '1212';
 
       if (!isCodeValid) {
-        setErrorMessage('❌ Code d\'accès incorrect pour cet espace. Le mot de passe vous a été envoyé par le Pasteur Mohammed Sanogo. Veuillez vérifier ou contacter le secrétariat pastoral.');
+        setErrorMessage('❌ Code d\'accès incorrect pour cet espace. Le mot de passe vous a été envoyé par le Pasteur Samuel YOMO. Veuillez vérifier ou contacter le secrétariat pastoral.');
         return;
       }
 
@@ -792,7 +792,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   Bienvenue Responsable, {regFirstName} !
                 </h4>
                 <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                  Votre mandat a été validé avec succès grâce au mot de passe confidentiel transmis par le Pasteur Mohammed Sanogo. Vous avez désormais accès à la gestion de votre espace.
+                  Votre mandat a été validé avec succès grâce au mot de passe confidentiel transmis par le Pasteur Samuel YOMO. Vous avez désormais accès à la gestion de votre espace.
                 </p>
                 <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 max-w-md mx-auto text-xs text-slate-700 font-medium text-left">
                   🏛️ Espace assigné : <strong>{availableLeadershipAccounts.find(a => a.id === selectedLeadershipAccountId)?.targetName || 'Votre Espace de Responsabilité'}</strong>
@@ -952,7 +952,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           required
                           value={regFirstName}
                           onChange={(e) => setRegFirstName(e.target.value)}
-                          placeholder="Ex: Mohammed"
+                          placeholder="Ex: Samuel"
                           className="w-full px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white"
                         />
                       </div>
@@ -966,7 +966,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           required
                           value={regLastName}
                           onChange={(e) => setRegLastName(e.target.value)}
-                          placeholder="Ex: SANOGO"
+                          placeholder="Ex: YOMO"
                           className="w-full px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] focus:bg-white uppercase"
                         />
                       </div>
@@ -982,7 +982,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           required
                           value={regPhone}
                           onChange={(e) => setRegPhone(e.target.value)}
-                          placeholder="+225 07 00 00 00 00"
+                          placeholder="+229 97 00 00 00"
                           className="w-full px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36] font-mono"
                         />
                       </div>
@@ -995,7 +995,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           type="email"
                           value={regEmail}
                           onChange={(e) => setRegEmail(e.target.value)}
-                          placeholder="pasteur@vasesdhonneur.ci"
+                          placeholder="samuel.yomo@vasesconnect.org"
                           className="w-full px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:border-[#0A3D36]"
                         />
                       </div>
@@ -1859,7 +1859,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-900 space-y-1">
                   <div className="flex items-center gap-1.5 font-bold">
                     <Crown className="w-4 h-4 text-[#C59A27]" />
-                    <span>Chaire Pastorale • Réservé au Pasteur Principal</span>
+                    <span>Chaire Pastorale • Pasteur Samuel YOMO</span>
                   </div>
                   <p className="text-[11px] text-slate-600">
                     Accès réservé pour la consultation des rapports de cellules, des tribus, des départements et la gestion générale.

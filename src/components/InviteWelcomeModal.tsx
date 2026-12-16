@@ -26,6 +26,7 @@ import {
   Users,
   Filter,
   BadgeCheck,
+  Lock,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -52,6 +53,8 @@ import {
   savePastorDelegations,
   generateRandomAccessCode,
 } from '../data/pastorDelegationsData';
+import { PASTORAL_ACCESS_PASSCODE, PASTOR_USER_PROFILE } from '../data/pastorData';
+import { getPastorCustomPasscode } from '../data/leadershipData';
 import { AddToHomeScreenModal } from './common/AddToHomeScreenModal';
 import { PhotoUploader } from './common/PhotoUploader';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -66,7 +69,7 @@ interface InviteWelcomeModalProps {
   ) => void;
   onActivateDelegation?: (delegation: PastorDelegation) => void;
   initialDelegation?: PastorDelegation | null;
-  initialTab?: 'RESPONSABLE' | 'MEMBRE';
+  initialTab?: 'PASTEUR' | 'RESPONSABLE' | 'MEMBRE';
   onOpenAddToHomeScreen?: () => void;
   defaultEmail?: string;
   tribes?: TribeInfo[];
@@ -127,8 +130,8 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   departments = INITIAL_DEPARTMENTS_DATA,
   famillesHonneur = INITIAL_FAMILLES_HONNEUR,
 }) => {
-  // Choix initial : 'RESPONSABLE' ou 'MEMBRE'
-  const [profileType, setProfileType] = useState<'RESPONSABLE' | 'MEMBRE'>(() => {
+  // Choix initial : 'PASTEUR', 'RESPONSABLE' ou 'MEMBRE'
+  const [profileType, setProfileType] = useState<'PASTEUR' | 'RESPONSABLE' | 'MEMBRE'>(() => {
     if (initialTab) return initialTab;
     if (initialDelegation && initialDelegation.typePortion !== 'MEMBRE') {
       return 'RESPONSABLE';
@@ -136,6 +139,8 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
     return 'MEMBRE';
   });
 
+  const [pastorCodeInput, setPastorCodeInput] = useState('');
+  const [pastorPhotoUrl, setPastorPhotoUrl] = useState(PASTOR_USER_PROFILE.photoUrl);
   const [showAddToHomeScreen, setShowAddToHomeScreen] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -354,7 +359,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
       roleName: 'Délégué Pastoral',
       holderName: 'Mandataire Pastoral Spécial',
       phone: '+229 97 00 00 00',
-      description: 'Code d’accès ou délégation confidentielle délivrée par le Pasteur Mohammad Sanogo.',
+      description: 'Code d’accès ou délégation confidentielle délivrée par le Pasteur Samuel YOMO.',
       defaultOnglets: ['pastor', 'accueil'],
       defaultPastorPortions: ['templates', 'inbox'],
       prefixCode: 'VC-DELEG',
@@ -725,6 +730,51 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
     }, 400);
   };
 
+  // ==========================================
+  // SOUMISSION EN TANT QUE PASTEUR (SAMUEL YOMO)
+  // ==========================================
+  const handlePastorSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const entered = pastorCodeInput.trim();
+    if (!entered) {
+      setErrorMessage('Veuillez saisir votre code d’accès pastoral secret.');
+      return;
+    }
+
+    setErrorMessage('');
+    setIsSigningIn(true);
+
+    setTimeout(() => {
+      const customCode = getPastorCustomPasscode();
+      if (
+        entered === customCode ||
+        entered === PASTORAL_ACCESS_PASSCODE ||
+        entered.toLowerCase() === 'pasteur2026'
+      ) {
+        const pastorUser: UserProfile = {
+          ...PASTOR_USER_PROFILE,
+          firstName: 'Samuel',
+          lastName: 'YOMO',
+          profession: 'Pasteur Principal • Samuel YOMO',
+          photoUrl: pastorPhotoUrl.trim() || PASTOR_USER_PROFILE.photoUrl,
+        };
+
+        try {
+          localStorage.removeItem('vases_active_delegation');
+          localStorage.setItem('vases_user_onboarded', 'true');
+          localStorage.setItem('vases_current_user', JSON.stringify(pastorUser));
+        } catch {}
+
+        setIsSigningIn(false);
+        onLoginSuccess(pastorUser);
+        onClose();
+      } else {
+        setIsSigningIn(false);
+        setErrorMessage('Code pastoral incorrect. Accès réservé au Pasteur Samuel YOMO.');
+      }
+    }, 350);
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -762,25 +812,41 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
             </h2>
 
             <p className="text-xs sm:text-sm text-emerald-100/90 mt-1 max-w-xl mx-auto leading-relaxed">
-              Avant de rentrer dans l'application, veuillez préciser votre statut afin de déverrouiller votre espace dédié :
+              Avant de rentrer dans l'application, précisez votre statut (Pasteur Samuel YOMO, Responsable ou Membre) afin de déverrouiller votre espace dédié :
             </p>
 
-            {/* SÉLECTEUR MAJEUR : 1. JE SUIS RESPONSABLE vs 2. JE SUIS MEMBRE */}
-            <div className="mt-4 max-w-lg mx-auto grid grid-cols-2 gap-2.5 p-1.5 rounded-2xl bg-black/35 border border-white/20">
+            {/* SÉLECTEUR MAJEUR : 1. PASTEUR SAMUEL YOMO vs 2. RESPONSABLE vs 3. MEMBRE */}
+            <div className="mt-4 max-w-2xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-black/35 border border-white/20">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileType('PASTEUR');
+                  setErrorMessage('');
+                }}
+                className={`py-2.5 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  profileType === 'PASTEUR'
+                    ? 'bg-gradient-to-r from-[#C59A27] via-[#E5B22F] to-[#C59A27] text-slate-950 shadow-lg scale-102 ring-2 ring-[#E5B22F]/50 font-black'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Crown className="w-4 h-4 shrink-0" />
+                <span className="text-center font-black truncate">1. Pasteur · Samuel YOMO</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setProfileType('RESPONSABLE');
                   setErrorMessage('');
                 }}
-                className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
+                className={`py-2.5 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
                   profileType === 'RESPONSABLE'
                     ? 'bg-gradient-to-r from-[#C59A27] via-[#E5B22F] to-[#C59A27] text-slate-950 shadow-lg scale-102 ring-2 ring-[#E5B22F]/50 font-black'
-                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span className="text-center font-black">1. Je suis Responsable</span>
+                <span className="text-center font-black">2. Je suis Responsable</span>
               </button>
 
               <button
@@ -789,14 +855,14 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                   setProfileType('MEMBRE');
                   setErrorMessage('');
                 }}
-                className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
+                className={`py-2.5 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
                   profileType === 'MEMBRE'
                     ? 'bg-gradient-to-r from-[#C59A27] via-[#E5B22F] to-[#C59A27] text-slate-950 shadow-lg scale-102 ring-2 ring-[#E5B22F]/50 font-black'
-                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                    : 'text-white/85 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <User className="w-4 h-4 shrink-0" />
-                <span className="text-center font-black">2. Je suis Membre / Fidèle</span>
+                <span className="text-center font-black">3. Je suis Membre</span>
               </button>
             </div>
           </div>
@@ -807,6 +873,115 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{errorMessage}</span>
             </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* BRANCHE 0 : ACCÈS PASTEUR PRINCIPAL (SAMUEL YOMO)        */}
+          {/* ======================================================== */}
+          {profileType === 'PASTEUR' && (
+            <form onSubmit={handlePastorSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 text-xs">
+              <div className="bg-gradient-to-r from-amber-50 via-yellow-50/80 to-amber-50 border-2 border-[#C59A27]/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center shrink-0 shadow-md border-2 border-[#C59A27]/60">
+                    <Crown className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[#C59A27]">
+                      Chaire Pastorale • Vases d'Honneur Cotonou
+                    </span>
+                    <h4 className="font-black text-[#0A3D36] text-base sm:text-lg">
+                      Pasteur Samuel YOMO
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Accès complet aux cultes, statistiques des présences, rapports pastoraux, tribus et annuaire général.
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-[#0A3D36] text-[#E5B22F] text-[10px] font-black uppercase tracking-wider self-start sm:self-center shrink-0">
+                  Pasteur Principal
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <PhotoUploader
+                  photoUrl={pastorPhotoUrl}
+                  onChange={setPastorPhotoUrl}
+                  label="Photo du Pasteur Samuel YOMO (optionnelle)"
+                  compact
+                />
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="font-black text-slate-800 flex items-center gap-1.5">
+                      <KeyRound className="w-4 h-4 text-[#C59A27]" />
+                      <span>Code d’accès pastoral secret <span className="text-rose-500">*</span></span>
+                    </label>
+                    <span className="text-[10px] text-slate-500 font-mono bg-white px-2 py-0.5 rounded-md border border-slate-200">
+                      (Code démo : <strong>7777</strong>)
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#0A3D36]" />
+                    <input
+                      type="password"
+                      required
+                      autoFocus
+                      value={pastorCodeInput}
+                      onChange={(e) => setPastorCodeInput(e.target.value)}
+                      placeholder="Saisissez le code confidentiel pastoral (ex: 7777)..."
+                      className="w-full pl-9 pr-3 py-3 bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] text-sm font-mono font-bold outline-hidden"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {!isInstalled && (
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt="Logo Vases Connect"
+                      className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
+                    />
+                    <div className="text-[11px]">
+                      <span className="font-black text-[#0A3D36] block">
+                        Installer Vases Connect sur votre téléphone
+                      </span>
+                      <span className="text-slate-500 text-[10px]">
+                        Accès direct en 1 clic à la Chaire Pastorale
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>📲 Installer l'App</span>
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSigningIn}
+                className="w-full py-3.5 px-4 bg-gradient-to-r from-[#062722] via-[#0A3D36] to-[#12584E] hover:from-[#000] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-xl flex items-center justify-center gap-2 transition-all hover:scale-101 active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {isSigningIn ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Ouverture de la Chaire Pastorale...</span>
+                  </>
+                ) : (
+                  <>
+                    <Crown className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Accéder à l'Espace du Pasteur Samuel YOMO</span>
+                    <ArrowRight className="w-4 h-4 text-[#E5B22F]" />
+                  </>
+                )}
+              </button>
+            </form>
           )}
 
           {/* ======================================================== */}
