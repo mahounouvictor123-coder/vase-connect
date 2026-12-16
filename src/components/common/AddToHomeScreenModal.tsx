@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Share,
@@ -6,17 +6,10 @@ import {
   Smartphone,
   CheckCircle2,
   Sparkles,
-  ArrowRight,
   Shield,
-  Layers,
-  Check,
   ExternalLink,
 } from 'lucide-react';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
+import { usePWAInstall } from '../../hooks/usePWAInstall';
 
 interface AddToHomeScreenModalProps {
   isOpen: boolean;
@@ -31,51 +24,31 @@ export const AddToHomeScreenModal: React.FC<AddToHomeScreenModalProps> = ({
   customTitle = 'Vases Connect',
   customPortion,
 }) => {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isIOS, setIsIOS] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const {
+    isInstallable,
+    isInstalled,
+    isIOS,
+    isAndroid,
+    isInIframe,
+    isInAppBrowser,
+    isInstalling,
+    install,
+  } = usePWAInstall();
   const [installedSuccess, setInstalledSuccess] = useState(false);
-
-  useEffect(() => {
-    // Detect standalone mode
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as any).standalone === true;
-    setIsStandalone(standalone);
-
-    // Detect iOS
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIOSDevice);
-
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', () => {
-      setInstalledSuccess(true);
-      setDeferredPrompt(null);
-    });
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-    };
-  }, []);
+  const [dismissedPromptNote, setDismissedPromptNote] = useState(false);
 
   if (!isOpen) return null;
 
   const handleInstallClick = async () => {
-    if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setInstalledSuccess(true);
-      }
-      setDeferredPrompt(null);
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      setInstalledSuccess(true);
+    } else if (outcome === 'dismissed') {
+      setDismissedPromptNote(true);
     }
   };
+
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto animate-in fade-in">
@@ -137,25 +110,62 @@ export const AddToHomeScreenModal: React.FC<AddToHomeScreenModalProps> = ({
               </div>
             </div>
             <p className="text-[11px] text-slate-400">
-              L'icône ressortira <strong>exactement avec le logo officiel Vases d'Honneur</strong> sur votre bureau de téléphone !
+              L'icône ressortira <strong>exactement avec le logo officiel Vases d'Honneur</strong> sur votre écran d'accueil !
             </p>
           </div>
 
-          {installedSuccess || isStandalone ? (
+          {installedSuccess || isInstalled ? (
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
               <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-7 h-7" />
               </div>
               <h4 className="text-sm font-black text-emerald-900">
-                Application Déjà Installée !
+                Application Installée !
               </h4>
               <p className="text-xs text-emerald-800">
-                Vases Connect est présent sur votre écran d'accueil. Vous pouvez y accéder directement en plein écran à tout moment.
+                Vases Connect est installé sur votre appareil. Vous pouvez y accéder directement en plein écran à tout moment.
+              </p>
+            </div>
+          ) : isInstallable ? (
+            /* Installation directe en 1 clic sur Android / Chrome / Edge */
+            <div className="space-y-3">
+              <button
+                type="button"
+                disabled={isInstalling}
+                onClick={handleInstallClick}
+                className="w-full py-3.5 px-4 bg-gradient-to-r from-[#0A3D36] via-[#135E54] to-[#0A3D36] hover:from-[#062722] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-lg hover:shadow-xl flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-5 h-5 text-[#E5B22F] animate-bounce" />
+                <span>
+                  {isInstalling
+                    ? "Ouverture de l'installation..."
+                    : "Installer l'application maintenant"}
+                </span>
+              </button>
+              {dismissedPromptNote && (
+                <p className="text-[11px] text-center text-amber-700 font-semibold">
+                  Installation annulée — cliquez à nouveau sur le bouton ci-dessus quand vous êtes prêt.
+                </p>
+              )}
+              <p className="text-[11px] text-center text-slate-500 font-medium">
+                Installation directe 100% sécurisée sans passer par les stores d'applications.
               </p>
             </div>
           ) : isIOS ? (
             /* Guide pas-à-pas pour iPhone / iPad Safari */
             <div className="space-y-3">
+              {(isInIframe || isInAppBrowser) && (
+                <a
+                  href={currentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3 px-4 bg-gradient-to-r from-[#C59A27] to-[#E5B22F] text-slate-950 font-black text-xs rounded-2xl shadow-md flex items-center justify-center gap-2"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Ouvrir dans Safari en plein écran pour installer</span>
+                </a>
+              )}
+
               <div className="flex items-center gap-2 text-xs font-black text-[#0A3D36] uppercase tracking-wider">
                 <Smartphone className="w-4 h-4 text-[#C59A27]" />
                 <span>Installation sur iPhone / iPad (Safari) :</span>
@@ -196,38 +206,61 @@ export const AddToHomeScreenModal: React.FC<AddToHomeScreenModalProps> = ({
                 </div>
               </div>
             </div>
-          ) : deferredPrompt ? (
-            /* Installation 1 clic sur Android / Chrome */
-            <div className="space-y-3">
-              <button
-                onClick={handleInstallClick}
-                className="w-full py-3.5 px-4 bg-gradient-to-r from-[#0A3D36] via-[#135E54] to-[#0A3D36] hover:from-[#062722] hover:to-[#0A3D36] text-white font-black text-sm rounded-2xl shadow-lg hover:shadow-xl flex items-center justify-center gap-2.5 transition-all cursor-pointer"
-              >
-                <Download className="w-5 h-5 text-[#E5B22F] animate-bounce" />
-                <span>Installer sur mon écran d'accueil</span>
-              </button>
-              <p className="text-[11px] text-center text-slate-500 font-medium">
-                Installation directe 100% sécurisée sans passer par les stores d'applications.
-              </p>
-            </div>
           ) : (
-            /* Guide universel Android / Chrome si prompt automatique non déclenché */
+            /* Contexte iframe / webview ou navigateur sans prompt automatique */
             <div className="space-y-3">
+              {(isInIframe || isInAppBrowser) && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 space-y-2.5">
+                  <p className="text-xs font-bold text-amber-950 leading-relaxed">
+                    Pour permettre l'installation en 1 clic sur votre appareil, ouvrez l'application directement dans votre navigateur (Chrome / Edge / Safari) :
+                  </p>
+                  <a
+                    href={currentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3 px-4 bg-gradient-to-r from-[#0A3D36] via-[#135E54] to-[#0A3D36] text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-2 hover:opacity-95 transition-opacity"
+                  >
+                    <ExternalLink className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Ouvrir en plein écran pour installer l'App</span>
+                  </a>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 text-xs font-black text-[#0A3D36] uppercase tracking-wider">
                 <Smartphone className="w-4 h-4 text-[#C59A27]" />
-                <span>Installation sur Android (Google Chrome) :</span>
+                <span>
+                  {isAndroid
+                    ? 'Installation sur Android (Google Chrome) :'
+                    : 'Installation via le navigateur :'}
+                </span>
               </div>
 
               <div className="space-y-2 text-xs text-slate-700 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
-                <p>
-                  1. Appuyez sur le menu <strong>(les 3 points verticaux ⋮)</strong> en haut à droite de Google Chrome.
-                </p>
-                <p>
-                  2. Choisissez <strong>« Installer l'application »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.
-                </p>
-                <p>
-                  3. Confirmez pour voir apparaître le logo Vases Connect parmi vos applications !
-                </p>
+                {isAndroid ? (
+                  <>
+                    <p>
+                      1. Appuyez sur le menu <strong>(les 3 points verticaux ⋮)</strong> en haut à droite de Google Chrome.
+                    </p>
+                    <p>
+                      2. Choisissez <strong>« Installer l'application »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.
+                    </p>
+                    <p>
+                      3. Confirmez pour voir apparaître le logo Vases Connect parmi vos applications !
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      1. Ouvrez l'application dans Chrome ou Edge (hors fenêtre intégrée).
+                    </p>
+                    <p>
+                      2. Cliquez sur l'icône d'installation <strong>⊕ / 📲</strong> à droite dans la barre d'adresse ou dans le menu <strong>⋮ → Installer Vases Connect</strong>.
+                    </p>
+                    <p>
+                      3. Sur téléphone Android, utilisez Chrome puis <strong>⋮ → Installer l'application</strong>.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           )}

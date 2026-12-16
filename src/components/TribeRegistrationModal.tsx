@@ -13,6 +13,7 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { TribeInfo, TribeMember, TribeRole, UserProfile } from '../types';
+import { compressImageFile } from '../utils/imageUpload';
 
 interface TribeRegistrationModalProps {
   isOpen: boolean;
@@ -82,22 +83,20 @@ export const TribeRegistrationModal: React.FC<TribeRegistrationModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Handle local file upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle local file upload with compression
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (!file.type.startsWith('image/')) {
-        setErrorMessage('Veuillez sélectionner un fichier image valide (JPG, PNG, WebP).');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setPhotoUrl(event.target.result as string);
-          setErrorMessage('');
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 420, 0.82);
+      setPhotoUrl(compressed);
+      setErrorMessage('');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Veuillez sélectionner un fichier image valide (JPG, PNG, WebP).'
+      );
     }
   };
 

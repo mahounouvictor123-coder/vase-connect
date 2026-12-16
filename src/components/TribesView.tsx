@@ -22,6 +22,9 @@ import {
   Award,
   Flame,
   Sun,
+  Clock,
+  Copy,
+  Check,
   Crown as CrownIcon
 } from 'lucide-react';
 import { CultePresenceRecord, CulteServiceType, RapportSoumis, RapportTemplate, TribeId, TribeInfo, TribeMember, TribeRole, UserProfile } from '../types';
@@ -32,8 +35,12 @@ import { CreateSendReportModal } from './CreateSendReportModal';
 import { LeadershipAccount } from '../data/leadershipData';
 import { Lock, FileText, Send } from 'lucide-react';
 import {
+  cleanPhoneNumber,
+  computeCompartmentPresence,
   computeMemberAssiduity,
-  doesPresenceMatchMember,
+  formatCulteShortLabel,
+  formatSundayDateFr,
+  generateTribeLeaderWhatsAppLink,
   getAllSundayDates,
   KNOWN_SUNDAYS,
 } from '../utils/presenceUtils';
@@ -148,31 +155,24 @@ export const TribesView: React.FC<TribesViewProps> = ({
   }, [currentUser, selectedTribeId, tribeMembers]);
 
   // Suivi des Présences au Culte dans la Tribu
-  const [selectedSunday, setSelectedSunday] = useState<string>(KNOWN_SUNDAYS[0]);
-  const [presenceSubTab, setPresenceSubTab] = useState<'all' | 'absents' | 'chronic' | 'presents'>('all');
-
   const allSundays = useMemo(() => getAllSundayDates(presences), [presences]);
+  const [selectedSunday, setSelectedSunday] = useState<string>(() => allSundays[0] || KNOWN_SUNDAYS[0]);
+  const [selectedCulteFilter, setSelectedCulteFilter] = useState<'TOUS' | CulteServiceType>('TOUS');
+  const [presenceSubTab, setPresenceSubTab] = useState<'all' | 'absents' | 'chronic' | 'presents'>('all');
+  const [isCopiedAbsents, setIsCopiedAbsents] = useState(false);
 
-  const tribePresencesOnSunday = useMemo(() => {
-    return presences.filter((p) => {
-      const matchDate = p.dateDimanche === selectedSunday;
-      const matchTribe = p.tribeId === selectedTribeId;
-      const matchMember = activeTribeMembers.some((m) => doesPresenceMatchMember(p, m));
-      return matchDate && (matchTribe || matchMember);
-    });
-  }, [presences, selectedSunday, selectedTribeId, activeTribeMembers]);
-
-  const presentMembers = useMemo(() => {
-    return activeTribeMembers.filter((m) =>
-      tribePresencesOnSunday.some((p) => doesPresenceMatchMember(p, m))
+  const tribePresenceStatus = useMemo(() => {
+    return computeCompartmentPresence(
+      activeTribeMembers,
+      presences,
+      selectedSunday,
+      allSundays,
+      selectedCulteFilter
     );
-  }, [activeTribeMembers, tribePresencesOnSunday]);
+  }, [activeTribeMembers, presences, selectedSunday, allSundays, selectedCulteFilter]);
 
-  const absentMembers = useMemo(() => {
-    return activeTribeMembers.filter(
-      (m) => !tribePresencesOnSunday.some((p) => doesPresenceMatchMember(p, m))
-    );
-  }, [activeTribeMembers, tribePresencesOnSunday]);
+  const presentMembers = tribePresenceStatus.presents;
+  const absentMembers = tribePresenceStatus.absents;
 
   const assiduityMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeMemberAssiduity>>();
@@ -221,6 +221,17 @@ export const TribesView: React.FC<TribesViewProps> = ({
       confirmeAt: new Date().toISOString(),
     };
     await onAddPresence(newRecord);
+  };
+
+  const handleCopyTribeAbsents = () => {
+    if (!activeTribe) return;
+    const lines = absentMembers.map(
+      (m, i) => `${i + 1}. ${m.prenom} ${m.nom} — ${m.numero || 'N° non renseigné'}${m.quartier ? ` (${m.quartier})` : ''}`
+    );
+    const header = `📋 *Absents Tribu de ${activeTribe.name} — Dimanche ${formatSundayDateFr(selectedSunday)} (${absentMembers.length})*\n\n`;
+    navigator.clipboard.writeText(header + lines.join('\n'));
+    setIsCopiedAbsents(true);
+    setTimeout(() => setIsCopiedAbsents(false), 2500);
   };
 
   const handleSaveFinal = (member: TribeMember, isLeader: boolean) => {
@@ -638,20 +649,22 @@ export const TribesView: React.FC<TribesViewProps> = ({
 
             {/* Suivi des Présences au Culte dans la Tribu */}
             <div className="bg-slate-50/80 rounded-2xl p-4 sm:p-5 border border-slate-200/80 space-y-4">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
+              <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
+                <div className="space-y-1">
                   <div className="flex items-center gap-2 text-xs font-black text-[#0A3D36] uppercase tracking-wider">
                     <Calendar className="w-4 h-4 text-[#C59A27]" />
                     <span>Pointage & Présences Dimanche • Tribu {activeTribe.name}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black normal-case">
+                      {presentMembers.length}/{activeTribeMembers.length} présents ({tribePresenceStatus.presenceRatio}%)
+                    </span>
                   </div>
                   <p className="text-xs text-slate-500">
                     Les absents et fidèles ne venant plus depuis un moment sont dénotés automatiquement dès la fin des cultes.
                   </p>
                 </div>
 
-                {/* Sélecteur de Dimanche */}
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <span className="text-xs font-bold text-slate-600 shrink-0">Dimanche :</span>
+                {/* Sélecteur de Dimanche, Culte & Copie Absents */}
+                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
                   <select
                     value={selectedSunday}
                     onChange={(e) => setSelectedSunday(e.target.value)}
@@ -659,10 +672,38 @@ export const TribesView: React.FC<TribesViewProps> = ({
                   >
                     {allSundays.map((d) => (
                       <option key={d} value={d}>
-                        {d === allSundays[0] ? `Dimanche ${d} (Plus récent)` : `Dimanche ${d}`}
+                        {d === allSundays[0] ? `Dimanche ${formatSundayDateFr(d)} (Plus récent)` : `Dimanche ${formatSundayDateFr(d)}`}
                       </option>
                     ))}
                   </select>
+
+                  <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-xl">
+                    {(['TOUS', 'CULTE_1_07H30', 'CULTE_2_10H30'] as const).map((cf) => (
+                      <button
+                        key={cf}
+                        type="button"
+                        onClick={() => setSelectedCulteFilter(cf)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all ${
+                          selectedCulteFilter === cf
+                            ? 'bg-[#0A3D36] text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cf === 'TOUS' ? 'Tous' : formatCulteShortLabel(cf)}
+                      </button>
+                    ))}
+                  </div>
+
+                  {absentMembers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyTribeAbsents}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-all"
+                    >
+                      {isCopiedAbsents ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{isCopiedAbsents ? 'Copié !' : `Copier absents (${absentMembers.length})`}</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -783,16 +824,15 @@ export const TribesView: React.FC<TribesViewProps> = ({
                     currentUser &&
                     (member.userId === currentUser.id || member.numero === currentUser.phone);
 
-                  const isPresent = presentMembers.some((p) => p.id === member.id);
-                  const isAbsent = absentMembers.some((a) => a.id === member.id);
+                  const matchedRecords = tribePresenceStatus.matchedRecordsListMap.get(member.id) || [];
+                  const isPresent = matchedRecords.length > 0;
+                  const isAbsent = !isPresent;
                   const assid = assiduityMap.get(member.id);
                   const isChronic = assid?.isChronicAbsent;
+                  const cleanDigits = cleanPhoneNumber(member.numero);
 
-                  const whatsappFraternelAbsent = `Bonjour bien-aimé(e) ${member.prenom}, toute la tribu ${activeTribe.name} pense à toi aujourd'hui ! Nous avons remarqué ton absence au culte ce dimanche ${selectedSunday}. Que la paix et la grâce de Dieu soient sur toi. Comment vas-tu ?`;
-                  const whatsappUrlAbsent = `https://wa.me/${member.numero.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(whatsappFraternelAbsent)}`;
-
-                  const whatsappChronic = `Bonjour bien-aimé(e) ${member.prenom}, c'est la tribu ${activeTribe.name} de la Cité Royale Siloé. Le Seigneur a mis ton nom sur notre cœur car nous avons constaté que tu ne venais plus depuis quelques dimanches. Nous voulions prendre de tes nouvelles et savoir si tout va bien. Tu es précieux(se) pour nous !`;
-                  const whatsappUrlChronic = `https://wa.me/${member.numero.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(whatsappChronic)}`;
+                  const whatsappUrlAbsent = generateTribeLeaderWhatsAppLink(member, activeTribe, 'ABSENT_DIMANCHE');
+                  const whatsappUrlChronic = generateTribeLeaderWhatsAppLink(member, activeTribe, 'ABSENT_PROLONGE');
 
                   return (
                     <div
@@ -841,12 +881,18 @@ export const TribesView: React.FC<TribesViewProps> = ({
                               {isPresent ? (
                                 <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-1">
                                   <CheckCircle2 className="w-3 h-3" />
-                                  <span>Présent ce dimanche</span>
+                                  <span>
+                                    Présent ({Array.from(new Set(matchedRecords.map((r) => formatCulteShortLabel(r.culte)))).join(' & ')})
+                                  </span>
                                 </span>
                               ) : isChronic ? (
                                 <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-900 text-[10px] font-black flex items-center gap-1">
                                   <AlertTriangle className="w-3 h-3 text-red-600" />
-                                  <span>Ne vient plus ({assid?.consecutiveAbsences} d.)</span>
+                                  <span>
+                                    {assid && assid.consecutiveAbsencesCount > 0
+                                      ? `Ne vient plus (${assid.consecutiveAbsencesCount} dim.)`
+                                      : 'Jamais pointé'}
+                                  </span>
                                 </span>
                               ) : (
                                 <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold flex items-center gap-1">
@@ -871,12 +917,12 @@ export const TribesView: React.FC<TribesViewProps> = ({
                         <div className="p-3 bg-slate-50 rounded-xl space-y-1.5 text-xs">
                           <div className="flex items-center justify-between text-slate-600">
                             <span className="text-slate-400">Numéro :</span>
-                            <span className="font-bold text-slate-800">{member.numero}</span>
+                            <span className="font-bold text-slate-800">{member.numero || 'Non renseigné'}</span>
                           </div>
-                          {isChronic && assid?.lastPresentDate && (
+                          {isChronic && assid?.lastPresence && (
                             <div className="flex items-center justify-between text-red-700 text-[11px] font-bold">
                               <span>Dernier culte :</span>
-                              <span>{assid.lastPresentDate}</span>
+                              <span>{formatSundayDateFr(assid.lastPresence.dateDimanche)}</span>
                             </div>
                           )}
                           <div className="flex items-center justify-between text-slate-600">
@@ -890,46 +936,61 @@ export const TribesView: React.FC<TribesViewProps> = ({
                       <div className="pt-3 border-t border-slate-100 space-y-2">
                         {/* Si absent ou absent chronique, bouton direct de relance fraternelle */}
                         {isAbsent && (
-                          <div className="flex items-center gap-2">
-                            <a
-                              href={isChronic ? whatsappUrlChronic : whatsappUrlAbsent}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-xs transition-all"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                              <span>Prendre des nouvelles (WhatsApp)</span>
-                            </a>
+                          <div className="flex items-center gap-1.5">
+                            {cleanDigits ? (
+                              <a
+                                href={isChronic ? whatsappUrlChronic : whatsappUrlAbsent}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                <span>Relancer (WhatsApp)</span>
+                              </a>
+                            ) : (
+                              <span className="flex-1 text-[11px] text-slate-400 italic">Aucun n° disponible</span>
+                            )}
 
-                            <button
-                              type="button"
-                              onClick={() => handleQuickMarkPresent(member)}
-                              className="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all"
-                              title="Pointer présent au culte"
-                            >
-                              + Présent
-                            </button>
+                            {onAddPresence && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleQuickMarkPresent(
+                                    member,
+                                    selectedCulteFilter === 'CULTE_2_10H30' ? 'CULTE_2_10H30' : 'CULTE_1_07H30'
+                                  )
+                                }
+                                className="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all shrink-0"
+                                title="Pointer présent au culte"
+                              >
+                                + Présent
+                              </button>
+                            )}
                           </div>
                         )}
 
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <a
-                              href={`tel:${member.numero.replace(/\s+/g, '')}`}
-                              className="p-2 rounded-xl bg-slate-100 hover:bg-[#0A3D36] hover:text-white text-slate-700 transition-colors"
-                              title="Appeler"
-                            >
-                              <Phone className="w-3.5 h-3.5" />
-                            </a>
-                            <a
-                              href={`https://wa.me/${member.numero.replace(/[^0-9]/g, '')}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 transition-colors"
-                              title="WhatsApp"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                            </a>
+                            {cleanDigits && (
+                              <>
+                                <a
+                                  href={`tel:${member.numero.replace(/\s+/g, '')}`}
+                                  className="p-2 rounded-xl bg-slate-100 hover:bg-[#0A3D36] hover:text-white text-slate-700 transition-colors"
+                                  title="Appeler"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                </a>
+                                <a
+                                  href={isAbsent ? (isChronic ? whatsappUrlChronic : whatsappUrlAbsent) : `https://wa.me/${cleanDigits}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 transition-colors"
+                                  title="WhatsApp"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                </a>
+                              </>
+                            )}
                           </div>
 
                           {isCurrentUser && (

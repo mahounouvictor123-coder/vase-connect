@@ -53,6 +53,8 @@ import {
   generateRandomAccessCode,
 } from '../data/pastorDelegationsData';
 import { AddToHomeScreenModal } from './common/AddToHomeScreenModal';
+import { PhotoUploader } from './common/PhotoUploader';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface InviteWelcomeModalProps {
   isOpen: boolean;
@@ -137,6 +139,22 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   const [showAddToHomeScreen, setShowAddToHomeScreen] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const handleInstallClick = async () => {
+    if (isInstallable) {
+      const outcome = await install();
+      if (outcome !== 'unavailable') return;
+    }
+    if (onOpenAddToHomeScreen) onOpenAddToHomeScreen();
+    else setShowAddToHomeScreen(true);
+  };
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setProfileType(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // ==========================================
   // 1. ÉTAT DU MEMBRE (Nom, Prénom, Département, Tribu, Quartier)
@@ -153,6 +171,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   const [deptSearchQuery, setDeptSearchQuery] = useState('');
   const [quartier, setQuartier] = useState('Fidjrossè Plage / Akogbato');
   const [customQuartier, setCustomQuartier] = useState('');
+  const [memberPhotoUrl, setMemberPhotoUrl] = useState('');
 
   // ==========================================
   // 2. ÉTAT DE LA FENÊTRE DES DIVERS RESPONSABLES
@@ -166,6 +185,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   const [respLastName, setRespLastName] = useState('');
   const [respPhone, setRespPhone] = useState('');
   const [respCodeAcces, setRespCodeAcces] = useState('');
+  const [respPhotoUrl, setRespPhotoUrl] = useState('');
 
   // Synchronisation avec initialDelegation si injecté depuis l'URL
   useEffect(() => {
@@ -498,6 +518,10 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
       const primaryDeptName = chosenDeptNames[0] || 'Département';
       const primaryDeptId = selectedDepartments[0] || 'communication';
 
+      const chosenPhoto =
+        memberPhotoUrl.trim() ||
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80';
+
       const newUser: UserProfile = {
         id: generatedId,
         email: finalEmail,
@@ -508,8 +532,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         firstName:
           firstName.trim().charAt(0).toUpperCase() + firstName.trim().slice(1),
         lastName: lastName.trim().toUpperCase(),
-        photoUrl:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+        photoUrl: chosenPhoto,
         profession: profession.trim() || 'Fidèle Vases d’Honneur',
         bio: `Membre officiel de Vases d’Honneur Cotonou. Quartier : ${finalQuartier} • Tribu : ${selectedTribeInfo?.name || 'Juda'} • Département : ${primaryDeptName}.`,
         city: 'Cotonou',
@@ -537,8 +560,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
             gateId: effectiveGate.id,
             memberName: `${firstName.trim()} ${lastName.trim().toUpperCase()}`,
             memberProfession: profession.trim() || 'Membre',
-            memberPhoto:
-              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+            memberPhoto: chosenPhoto,
             memberPhone: phone.trim(),
             memberCity: 'Cotonou',
             memberCountry: 'Bénin',
@@ -663,6 +685,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
           respFirstName.trim().charAt(0).toUpperCase() + respFirstName.trim().slice(1),
         lastName: respLastName.trim().toUpperCase(),
         photoUrl:
+          respPhotoUrl.trim() ||
           'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
         profession: activeRespItem.roleName,
         bio: `Responsable officiel désigné. Entité : ${finalEntite} • Code d’accès : ${code}.`,
@@ -1024,38 +1047,44 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                <PhotoUploader
+                  photoUrl={respPhotoUrl}
+                  onChange={setRespPhotoUrl}
+                  label="Votre photo de profil (optionnelle)"
+                  compact
+                />
               </div>
 
               {/* BOUTON AJOUTER À L'ÉCRAN D'ACCUEIL */}
-              <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt="Logo Vases Connect"
-                    className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
-                  />
-                  <div className="text-[11px]">
-                    <span className="font-black text-[#0A3D36] block">
-                      Installer sur l'écran d'accueil de votre téléphone
-                    </span>
-                    <span className="text-slate-500 text-[10px]">
-                      Pour retrouver l'application en plein écran avec le logo officiel
-                    </span>
+              {!isInstalled && (
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt="Logo Vases Connect"
+                      className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
+                    />
+                    <div className="text-[11px]">
+                      <span className="font-black text-[#0A3D36] block">
+                        Installer sur l'écran d'accueil de votre téléphone
+                      </span>
+                      <span className="text-slate-500 text-[10px]">
+                        Pour retrouver l'application en plein écran avec le logo officiel
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenAddToHomeScreen) onOpenAddToHomeScreen();
-                    else setShowAddToHomeScreen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>📲 Installer l'App</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>📲 Installer l'App</span>
+                  </button>
+                </div>
+              )}
 
               {/* BOUTON DE VALIDATION RESPONSABLE */}
               <button
@@ -1179,6 +1208,13 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                <PhotoUploader
+                  photoUrl={memberPhotoUrl}
+                  onChange={setMemberPhotoUrl}
+                  label="Votre photo de profil (optionnelle)"
+                  compact
+                />
               </div>
 
               {/* 2. CHOISIT SON DÉPARTEMENT (41 DÉPARTEMENTS) */}
@@ -1380,35 +1416,34 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
               </div>
 
               {/* BOUTON AJOUTER À L'ÉCRAN D'ACCUEIL */}
-              <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt="Logo Vases Connect"
-                    className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
-                  />
-                  <div className="text-[11px]">
-                    <span className="font-black text-[#0A3D36] block">
-                      Installer l'application sur l'écran d'accueil
-                    </span>
-                    <span className="text-slate-500 text-[10px]">
-                      Icône avec logo officiel Vases Connect sur votre smartphone
-                    </span>
+              {!isInstalled && (
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt="Logo Vases Connect"
+                      className="w-8 h-8 rounded-xl object-cover border border-[#E5B22F] bg-[#0A3D36]"
+                    />
+                    <div className="text-[11px]">
+                      <span className="font-black text-[#0A3D36] block">
+                        Installer l'application sur l'écran d'accueil
+                      </span>
+                      <span className="text-slate-500 text-[10px]">
+                        Icône avec logo officiel Vases Connect sur votre smartphone
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenAddToHomeScreen) onOpenAddToHomeScreen();
-                    else setShowAddToHomeScreen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>📲 Installer l'App</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#062722] text-[#E5B22F] font-black text-xs shrink-0 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>📲 Installer l'App</span>
+                  </button>
+                </div>
+              )}
 
               {/* BOUTON DE VALIDATION MEMBRE */}
               <button

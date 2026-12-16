@@ -28,11 +28,14 @@ import {
   UserProfile,
 } from '../types';
 
+import { normalizeText, phonesMatch } from '../utils/presenceUtils';
+
 interface CultePresenceConfirmationViewProps {
   initialDate?: string;
   initialCulte?: CulteServiceType;
   tribes: TribeInfo[];
   tribeMembers: TribeMember[];
+  allMembers?: UserProfile[];
   currentUser?: UserProfile | null;
   onConfirmPresence: (presence: CultePresenceRecord) => Promise<void> | void;
   onBackToHome: () => void;
@@ -44,6 +47,7 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
   initialCulte = 'CULTE_1_07H30',
   tribes,
   tribeMembers,
+  allMembers = [],
   currentUser,
   onConfirmPresence,
   onBackToHome,
@@ -82,40 +86,81 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
   const [confirmedRecord, setConfirmedRecord] = useState<CultePresenceRecord | null>(null);
   const [isCopiedShare, setIsCopiedShare] = useState(false);
 
-  // Si l'utilisateur connecté existe et correspond à un membre de tribu
+  // Fusionner les membres préinscrits (Tribus + Annuaire membres) sans doublons
+  const searchableMembers = useMemo<TribeMember[]>(() => {
+    const list: TribeMember[] = [...tribeMembers];
+    allMembers.forEach((u) => {
+      const exists = list.some(
+        (tm) =>
+          tm.userId === u.id ||
+          tm.id === u.id ||
+          phonesMatch(tm.numero, u.phone) ||
+          (normalizeText(tm.nom) === normalizeText(u.lastName) &&
+            normalizeText(tm.prenom) === normalizeText(u.firstName))
+      );
+      if (!exists && u.firstName && u.lastName) {
+        list.push({
+          id: u.id,
+          userId: u.id,
+          tribeId: u.tribeId || 'ruben',
+          nom: u.lastName,
+          prenom: u.firstName,
+          numero: u.phone || '',
+          quartier: u.quartier || u.city || '',
+          photoUrl: u.photoUrl || '',
+          roleInTribe: u.tribeRole || (u.role === 'RESPONSABLE' ? 'RESPONSABLE' : 'MEMBRE'),
+          registeredAt: u.createdAt ? u.createdAt.split('T')[0] : '2026-01-01',
+        });
+      }
+    });
+    return list;
+  }, [tribeMembers, allMembers]);
+
+  // Si l'utilisateur connecté existe, l'associer automatiquement ou pré-remplir ses infos
   React.useEffect(() => {
     if (currentUser && !selectedPreRegisteredMember) {
-      const match = tribeMembers.find(
-        tm =>
-          (currentUser.tribeId && tm.tribeId === currentUser.tribeId && tm.nom.toLowerCase() === currentUser.nom.toLowerCase()) ||
-          tm.userId === currentUser.id
+      const match = searchableMembers.find(
+        (tm) =>
+          tm.userId === currentUser.id ||
+          tm.id === currentUser.id ||
+          phonesMatch(tm.numero, currentUser.phone) ||
+          (normalizeText(tm.nom) === normalizeText(currentUser.lastName) &&
+            normalizeText(tm.prenom) === normalizeText(currentUser.firstName))
       );
       if (match) {
         setSelectedPreRegisteredMember(match);
+      } else {
+        setNom((prev) => prev || currentUser.lastName || '');
+        setPrenom((prev) => prev || currentUser.firstName || '');
+        setTelephone((prev) => prev || currentUser.phone || '');
+        setQuartier((prev) => prev || currentUser.quartier || currentUser.city || '');
+        if (currentUser.tribeId) setSelectedTribeId(currentUser.tribeId);
       }
     }
-  }, [currentUser, tribeMembers, selectedPreRegisteredMember]);
+  }, [currentUser, searchableMembers, selectedPreRegisteredMember]);
 
   // Filtrer les membres préinscrits pour la recherche dynamique
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeText(searchQuery);
     if (!q || q.length < 2) return [];
-    return tribeMembers.filter(m => {
-      const fullName = `${m.prenom} ${m.nom}`.toLowerCase();
-      const reverseName = `${m.nom} ${m.prenom}`.toLowerCase();
-      const phoneClean = m.numero.replace(/\s+/g, '');
-      const tribe = tribes.find(t => t.id === m.tribeId);
-      const tribeName = tribe ? tribe.name.toLowerCase() : '';
+    return searchableMembers
+      .filter((m) => {
+        const fullName = normalizeText(`${m.prenom} ${m.nom}`);
+        const reverseName = normalizeText(`${m.nom} ${m.prenom}`);
+        const phoneClean = m.numero.replace(/\s+/g, '');
+        const tribe = tribes.find((t) => t.id === m.tribeId);
+        const tribeName = tribe ? normalizeText(tribe.name) : '';
 
-      return (
-        fullName.includes(q) ||
-        reverseName.includes(q) ||
-        phoneClean.includes(q) ||
-        tribeName.includes(q) ||
-        (m.quartier && m.quartier.toLowerCase().includes(q))
-      );
-    }).slice(0, 8);
-  }, [searchQuery, tribeMembers, tribes]);
+        return (
+          fullName.includes(q) ||
+          reverseName.includes(q) ||
+          phoneClean.includes(searchQuery.trim().replace(/\s+/g, '')) ||
+          tribeName.includes(q) ||
+          (m.quartier && normalizeText(m.quartier).includes(q))
+        );
+      })
+      .slice(0, 8);
+  }, [searchQuery, searchableMembers, tribes]);
 
   const handleSelectPreRegistered = (member: TribeMember) => {
     setSelectedPreRegisteredMember(member);

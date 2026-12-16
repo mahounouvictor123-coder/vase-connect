@@ -16,7 +16,7 @@ dotenv.config();
 const app = express();
 const PORT = 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // In-memory data store with live state
 let members: UserProfile[] = [...INITIAL_MEMBERS];
@@ -133,6 +133,7 @@ app.get('/api/data/all', (req, res) => {
     tribeMembers,
     famillesHonneur,
     familleInscriptions,
+    cultesPresences,
   });
 });
 
@@ -431,37 +432,35 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
     record.confirmeAt = new Date().toISOString();
   }
 
-  // Vérifier si une présence existe déjà pour ce membre et cette date/culte
-  const existingIdx = cultesPresences.findIndex(p => {
-    if (record.memberId && p.memberId && p.memberId === record.memberId) {
-      return p.dateDimanche === record.dateDimanche && p.culte === record.culte;
-    }
-    return (
-      p.nom.toLowerCase().trim() === record.nom.toLowerCase().trim() &&
-      p.prenom.toLowerCase().trim() === record.prenom.toLowerCase().trim() &&
-      p.dateDimanche === record.dateDimanche &&
-      p.culte === record.culte
-    );
-  });
+  const norm = (s?: string) =>
+    (s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+  const cleanPhone = (p?: string) => (p || '').replace(/[^0-9]/g, '');
 
-  if (existingIdx !== -1) {
-    cultesPresences[existingIdx] = { ...cultesPresences[existingIdx], ...record };
-    return res.json({ success: true, presence: cultesPresences[existingIdx], updated: true });
-  }
+  const recPhone = cleanPhone(record.telephone);
+  const recNom = norm(record.nom);
+  const recPrenom = norm(record.prenom);
 
-  cultesPresences.unshift(record);
-
-  // Si c'est une nouvelle inscription avec une tribu et qu'il n'est pas encore membre de la tribu
+  // Associer au membre de tribu existant si memberId non fourni
+  let createdTribeMember: TribeMember | undefined;
   if (record.tribeId && !record.memberId) {
-    const existingTribeMember = tribeMembers.find(
-      tm =>
-        tm.tribeId === record.tribeId &&
-        (tm.numero.replace(/\s+/g, '') === record.telephone.replace(/\s+/g, '') ||
-         (tm.nom.toLowerCase() === record.nom.toLowerCase() && tm.prenom.toLowerCase() === record.prenom.toLowerCase()))
-    );
+    const existingTribeMember = tribeMembers.find((tm) => {
+      if (tm.tribeId !== record.tribeId) return false;
+      const tmPhone = cleanPhone(tm.numero);
+      if (recPhone && tmPhone && (tmPhone === recPhone || tmPhone.endsWith(recPhone) || recPhone.endsWith(tmPhone))) {
+        return true;
+      }
+      return (
+        (norm(tm.nom) === recNom && norm(tm.prenom) === recPrenom) ||
+        (norm(tm.nom) === recPrenom && norm(tm.prenom) === recNom)
+      );
+    });
 
     if (!existingTribeMember) {
-      const newTribeMember: TribeMember = {
+      createdTribeMember = {
         id: 'tm-' + Date.now(),
         tribeId: record.tribeId,
         nom: record.nom,
@@ -472,14 +471,46 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
         roleInTribe: record.statutMembre === 'RESPONSABLE' ? 'RESPONSABLE' : 'MEMBRE',
         registeredAt: record.dateDimanche,
       };
-      tribeMembers.push(newTribeMember);
-      record.memberId = newTribeMember.id;
+      tribeMembers.unshift(createdTribeMember);
+      record.memberId = createdTribeMember.id;
     } else {
       record.memberId = existingTribeMember.id;
     }
   }
 
-  res.json({ success: true, presence: record, created: true });
+  // Vérifier si une présence existe déjà pour ce membre et cette date/culte
+  const existingIdx = cultesPresences.findIndex((p) => {
+    if (p.dateDimanche !== record.dateDimanche || p.culte !== record.culte) return false;
+    if (record.memberId && p.memberId && p.memberId === record.memberId) return true;
+    const pPhone = cleanPhone(p.telephone);
+    if (recPhone && pPhone && (pPhone === recPhone || pPhone.endsWith(recPhone) || recPhone.endsWith(pPhone))) {
+      return true;
+    }
+    return (
+      (norm(p.nom) === recNom && norm(p.prenom) === recPrenom) ||
+      (norm(p.nom) === recPrenom && norm(p.prenom) === recNom)
+    );
+  });
+
+  if (existingIdx !== -1) {
+    cultesPresences[existingIdx] = { ...cultesPresences[existingIdx], ...record };
+    saveStore();
+    return res.json({
+      success: true,
+      presence: cultesPresences[existingIdx],
+      updated: true,
+      newMember: createdTribeMember,
+    });
+  }
+
+  cultesPresences.unshift(record);
+  saveStore();
+  res.json({
+    success: true,
+    presence: record,
+    created: true,
+    newMember: createdTribeMember,
+  });
 });
 
 app.delete('/api/pastor/cultes-presences/:id', (req, res) => {
@@ -582,6 +613,7 @@ app.post('/api/products', (req, res) => {
     newProduct.id = 'prod-' + Date.now();
   }
   products.unshift(newProduct);
+  saveStore();
   res.json({ success: true, product: newProduct });
 });
 
@@ -591,7 +623,12 @@ app.post('/api/opportunities', (req, res) => {
     newOpp.id = 'opp-' + Date.now();
   }
   opportunities.unshift(newOpp);
+  saveStore();
   res.json({ success: true, opportunity: newOpp });
+});
+
+app.get('/api/posts', (req, res) => {
+  res.json({ posts });
 });
 
 app.post('/api/posts', (req, res) => {
@@ -599,20 +636,68 @@ app.post('/api/posts', (req, res) => {
   if (!newPost.id) {
     newPost.id = 'post-' + Date.now();
   }
-  posts.unshift(newPost);
+  if (!Array.isArray(newPost.comments)) {
+    newPost.comments = [];
+  }
+  if (typeof newPost.likesCount !== 'number') {
+    newPost.likesCount = 1;
+  }
+  if (!newPost.createdAt) {
+    newPost.createdAt = new Date().toISOString();
+  }
+  const existingIdx = posts.findIndex(p => p.id === newPost.id);
+  if (existingIdx !== -1) {
+    posts[existingIdx] = { ...posts[existingIdx], ...newPost };
+  } else {
+    posts.unshift(newPost);
+  }
+  saveStore();
   res.json({ success: true, post: newPost });
 });
 
 app.post('/api/posts/:id/like', (req, res) => {
   const { id } = req.params;
+  const { delta } = req.body || {};
   const post = posts.find(p => p.id === id);
   if (post) {
-    post.likedByCurrentUser = !post.likedByCurrentUser;
-    post.likesCount += post.likedByCurrentUser ? 1 : -1;
+    if (typeof delta === 'number') {
+      post.likesCount = Math.max(0, (post.likesCount || 0) + delta);
+    } else {
+      post.likedByCurrentUser = !post.likedByCurrentUser;
+      post.likesCount = Math.max(0, (post.likesCount || 0) + (post.likedByCurrentUser ? 1 : -1));
+    }
+    saveStore();
     res.json({ success: true, likesCount: post.likesCount, liked: post.likedByCurrentUser });
   } else {
     res.status(404).json({ error: 'Post non trouvé' });
   }
+});
+
+app.post('/api/posts/:id/comments', (req, res) => {
+  const { id } = req.params;
+  const post = posts.find(p => p.id === id);
+  if (!post) {
+    res.status(404).json({ error: 'Post non trouvé' });
+    return;
+  }
+  const { id: commentId, authorName, authorPhoto, content, createdAt } = req.body || {};
+  if (!content || typeof content !== 'string' || !content.trim()) {
+    res.status(400).json({ error: 'Le commentaire ne peut pas être vide' });
+    return;
+  }
+  const newComment = {
+    id: commentId || 'c-' + Date.now(),
+    authorName: authorName || 'Visiteur Vases Connect',
+    authorPhoto: authorPhoto || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+    content: content.trim(),
+    createdAt: createdAt || new Date().toISOString(),
+  };
+  if (!Array.isArray(post.comments)) {
+    post.comments = [];
+  }
+  post.comments.push(newComment);
+  saveStore();
+  res.json({ success: true, comment: newComment, comments: post.comments });
 });
 
 // Deterministic semantic fallback search engine

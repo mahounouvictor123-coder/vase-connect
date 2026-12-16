@@ -15,9 +15,6 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="VasesConnect" />
     
-    <!-- PWA Web App Manifest -->
-    <link rel="manifest" href="/manifest.json" />
-
     <!-- Apple Touch Icons for iOS Home Screen -->
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -30,15 +27,18 @@
     <link rel="icon" type="image/svg+xml" href="/logo-icon.svg" />
     <meta name="twitter:card" content="summary_large_image" />
 
-    <!-- PWA Service Worker Registration -->
+    <!-- Early global capture of beforeinstallprompt before React mounts -->
     <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js')
-            .then((reg) => console.log('PWA Service Worker registered:', reg.scope))
-            .catch((err) => console.warn('PWA Service Worker registration skipped:', err));
-        });
-      }
+      window.__deferredPWAInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__deferredPWAInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('vases:pwa-prompt-ready'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__deferredPWAInstallPrompt = null;
+        window.dispatchEvent(new CustomEvent('vases:pwa-installed'));
+      });
     </script>
   </head>
   <body>

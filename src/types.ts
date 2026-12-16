@@ -393,9 +393,16 @@ export interface CommunityPost {
   authorProfession: string;
   authorPhoto: string;
   authorDepartment: string;
+  authorCity?: string;
+  authorTribe?: string;
+  authorSkills?: string[];
+  authorBio?: string;
+  authorPhone?: string;
+  authorWhatsapp?: string;
+  phonePublic?: boolean;
   content: string;
   imageUrl?: string;
-  category: 'TEMOIGNAGE' | 'ANNONCE' | 'ENTRAIDE' | 'EVENEMENT' | 'INSPIRATION';
+  category: 'PROFIL' | 'TEMOIGNAGE' | 'ANNONCE' | 'ENTRAIDE' | 'EVENEMENT' | 'INSPIRATION';
   categoryLabel: string;
   likesCount: number;
   likedByCurrentUser?: boolean;

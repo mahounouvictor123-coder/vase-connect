@@ -23,15 +23,34 @@ import {
   Calendar,
   X,
   CheckCircle,
-  Megaphone
+  Megaphone,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { DepartmentItem, DepartmentMember, RapportSoumis, RapportTemplate, UserProfile, CultePresenceRecord } from '../types';
+import {
+  DepartmentItem,
+  DepartmentMember,
+  RapportSoumis,
+  RapportTemplate,
+  UserProfile,
+  CultePresenceRecord,
+  CulteServiceType,
+} from '../types';
 import { CreateDepartmentModal } from './departments/CreateDepartmentModal';
 import { AddMemberToDepartmentModal } from './departments/AddMemberToDepartmentModal';
 import { LeadershipGuardModal } from './LeadershipGuardModal';
 import { CreateSendReportModal } from './CreateSendReportModal';
 import { LeadershipAccount } from '../data/leadershipData';
-import { computeCompartmentPresence, KNOWN_SUNDAYS, getAllSundayDates } from '../utils/presenceUtils';
+import {
+  cleanPhoneNumber,
+  CompartmentPresenceStatus,
+  computeCompartmentPresence,
+  formatCulteShortLabel,
+  formatSundayDateFr,
+  generatePastoralWhatsAppLink,
+  KNOWN_SUNDAYS,
+  getAllSundayDates,
+} from '../utils/presenceUtils';
 import { Lock, FileText, Send, UserX, CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface DepartmentsViewProps {
@@ -42,6 +61,7 @@ interface DepartmentsViewProps {
   rapportTemplates?: RapportTemplate[];
   onAddDepartment?: (dept: DepartmentItem) => void;
   onAddMemberToDepartment?: (deptId: string, member: DepartmentMember) => void;
+  onAddPresence?: (presence: CultePresenceRecord) => Promise<void> | void;
   onSubmitReport?: (rapport: RapportSoumis) => void;
   onOpenAssistantWithPrompt: (prompt: string) => void;
   onBackToHome?: () => void;
@@ -68,6 +88,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
   rapportTemplates = [],
   onAddDepartment,
   onAddMemberToDepartment,
+  onAddPresence,
   onSubmitReport,
   onOpenAssistantWithPrompt,
   onBackToHome,
@@ -192,7 +213,9 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
   // Sunday dates for presence tracking in Departments
   const allSundays = useMemo(() => getAllSundayDates(presences), [presences]);
   const [selectedSunday, setSelectedSunday] = useState<string>(() => allSundays[0] || KNOWN_SUNDAYS[0]);
+  const [selectedCulteFilter, setSelectedCulteFilter] = useState<'TOUS' | CulteServiceType>('TOUS');
   const [presenceSubTab, setPresenceSubTab] = useState<'all' | 'presents' | 'absents'>('all');
+  const [isCopiedDeptAbsents, setIsCopiedDeptAbsents] = useState(false);
 
   // Filtered members in selected department modal
   const filteredDeptMembers = useMemo(() => {
@@ -210,13 +233,68 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
   }, [activeSelectedDept, memberSearchQuery]);
 
   // Presence status for selected department members
-  const deptPresenceStatus = useMemo(() => {
+  const deptPresenceStatus = useMemo<CompartmentPresenceStatus<DepartmentMember>>(() => {
     const target = activeSelectedDept;
     if (!target || !target.membersList || target.membersList.length === 0) {
-      return { presents: [], absents: [], chronicAbsents: [], presenceRatio: 0, matchedRecordsMap: new Map() };
+      return {
+        all: [],
+        presents: [],
+        absents: [],
+        chronicAbsents: [],
+        presenceRatio: 0,
+        selectedSunday,
+        matchedRecordsMap: new Map(),
+        matchedRecordsListMap: new Map(),
+      };
     }
-    return computeCompartmentPresence(target.membersList, presences, selectedSunday, allSundays);
-  }, [activeSelectedDept, presences, selectedSunday, allSundays]);
+    return computeCompartmentPresence(
+      target.membersList,
+      presences,
+      selectedSunday,
+      allSundays,
+      selectedCulteFilter
+    );
+  }, [activeSelectedDept, presences, selectedSunday, allSundays, selectedCulteFilter]);
+
+  const handleQuickMarkDeptPresent = async (
+    member: DepartmentMember,
+    culte: CulteServiceType
+  ) => {
+    if (!onAddPresence || !activeSelectedDept) return;
+    const matchedUser = existingUsers.find(
+      (u) => u.id === member.memberId || (member.telephone && u.phone === member.telephone)
+    );
+    const record: CultePresenceRecord = {
+      id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dateDimanche: selectedSunday,
+      culte,
+      culteLabel: culte === 'CULTE_1_07H30' ? '1er Culte (07h30)' : '2ème Culte (10h30)',
+      memberId: member.memberId || member.id,
+      nom: member.nom,
+      prenom: member.prenom,
+      telephone: member.telephone || '',
+      tribeId: matchedUser?.tribeId || 'ruben',
+      tribeName: matchedUser?.tribeId || 'Département',
+      quartier: matchedUser?.quartier,
+      statutMembre: 'OUVRIER',
+      confirmeAt: new Date().toISOString(),
+      source: 'PASTEUR_MANUEL',
+      notes: `Pointé par le responsable du département ${activeSelectedDept.name}`,
+    };
+    await onAddPresence(record);
+    showToast(`${member.prenom} ${member.nom} marqué(e) présent(e) (${formatCulteShortLabel(culte)}).`);
+  };
+
+  const handleCopyDeptAbsents = () => {
+    if (!activeSelectedDept) return;
+    const lines = deptPresenceStatus.absents.map(
+      (m, i) => `${i + 1}. ${m.prenom} ${m.nom} — ${m.telephone || 'N° non renseigné'} (${m.roleInDepartment})`
+    );
+    const header = `📋 *Absents ${activeSelectedDept.name} — Dimanche ${formatSundayDateFr(selectedSunday)} (${deptPresenceStatus.absents.length})*\n\n`;
+    navigator.clipboard.writeText(header + lines.join('\n'));
+    setIsCopiedDeptAbsents(true);
+    setTimeout(() => setIsCopiedDeptAbsents(false), 2500);
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -682,13 +760,17 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
               {/* Suivi des Présences au Culte dans le Département */}
               <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36]">
+                  <div className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36] flex-wrap">
                     <Calendar className="w-3.5 h-3.5 text-[#C59A27]" />
-                    <span>Pointage Dominical • Culte ({deptPresenceStatus.presents.length}/{activeSelectedDept.membersList?.length || 0} présents)</span>
+                    <span>
+                      Pointage Dominical • Culte ({deptPresenceStatus.presents.length}/{activeSelectedDept.membersList?.length || 0} présents)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black">
+                      {deptPresenceStatus.presenceRatio}%
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-slate-500">Dimanche :</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       value={selectedSunday}
                       onChange={(e) => setSelectedSunday(e.target.value)}
@@ -696,52 +778,82 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                     >
                       {allSundays.map((d) => (
                         <option key={d} value={d}>
-                          Dimanche {d}
+                          Dimanche {formatSundayDateFr(d)}
                         </option>
                       ))}
                     </select>
+
+                    <div className="flex items-center gap-0.5 p-0.5 bg-white border border-slate-200 rounded-xl">
+                      {(['TOUS', 'CULTE_1_07H30', 'CULTE_2_10H30'] as const).map((cf) => (
+                        <button
+                          key={cf}
+                          type="button"
+                          onClick={() => setSelectedCulteFilter(cf)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-black transition-all ${
+                            selectedCulteFilter === cf
+                              ? 'bg-[#0A3D36] text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {cf === 'TOUS' ? 'Tous' : formatCulteShortLabel(cf)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
-                {/* Sub-tabs: Tous / Présents / Absents */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPresenceSubTab('all')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                      presenceSubTab === 'all'
-                        ? 'bg-[#0A3D36] text-white'
-                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    Tous ({activeSelectedDept.membersList?.length || 0})
-                  </button>
+                {/* Sub-tabs: Tous / Présents / Absents + Copier Absents */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPresenceSubTab('all')}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
+                        presenceSubTab === 'all'
+                          ? 'bg-[#0A3D36] text-white'
+                          : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Tous ({activeSelectedDept.membersList?.length || 0})
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setPresenceSubTab('presents')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                      presenceSubTab === 'presents'
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>Présents ({deptPresenceStatus.presents.length})</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setPresenceSubTab('presents')}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
+                        presenceSubTab === 'presents'
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Présents ({deptPresenceStatus.presents.length})</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setPresenceSubTab('absents')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                      presenceSubTab === 'absents'
-                        ? 'bg-rose-700 text-white'
-                        : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-                    }`}
-                  >
-                    <UserX className="w-3 h-3" />
-                    <span>Absents ({deptPresenceStatus.absents.length})</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setPresenceSubTab('absents')}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
+                        presenceSubTab === 'absents'
+                          ? 'bg-rose-700 text-white'
+                          : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                      }`}
+                    >
+                      <UserX className="w-3 h-3" />
+                      <span>Absents ({deptPresenceStatus.absents.length})</span>
+                    </button>
+                  </div>
+
+                  {deptPresenceStatus.absents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyDeptAbsents}
+                      className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-bold flex items-center gap-1 transition-all"
+                    >
+                      {isCopiedDeptAbsents ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      <span>{isCopiedDeptAbsents ? 'Copié !' : 'Copier absents'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -772,8 +884,20 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                     return true;
                   })
                   .map((member) => {
-                    const isPresentThisSunday = deptPresenceStatus.presents.some((p) => p.id === member.id);
-                    const matchedRecord = deptPresenceStatus.matchedRecordsMap.get(member.id);
+                    const matchedRecords = deptPresenceStatus.matchedRecordsListMap.get(member.id) || [];
+                    const isPresentThisSunday = matchedRecords.length > 0;
+                    const phone = member.telephone || '';
+                    const cleanDigits = cleanPhoneNumber(phone);
+                    const whatsappUrl = isPresentThisSunday
+                      ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(
+                          `Shalom ${member.prenom}, merci pour ton engagement au sein du ${activeSelectedDept.name}.`
+                        )}`
+                      : generatePastoralWhatsAppLink(
+                          { prenom: member.prenom, nom: member.nom, numero: phone },
+                          activeSelectedDept.name,
+                          'DIMANCHE_ABSENT',
+                          selectedSunday
+                        );
 
                     return (
                       <div
@@ -781,7 +905,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                         className={`p-3 rounded-2xl border transition-all flex items-center justify-between gap-3 shadow-2xs ${
                           isPresentThisSunday
                             ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-300'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
+                            : 'bg-white border-rose-200/70 hover:border-rose-300'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -797,14 +921,14 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                             {isPresentThisSunday ? (
                               <span
                                 className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-white flex items-center justify-center"
-                                title={`Présent(e) au culte du dimanche ${selectedSunday}`}
+                                title={`Présent(e) au culte du dimanche ${formatSundayDateFr(selectedSunday)}`}
                               >
                                 <CheckCircle2 className="w-2.5 h-2.5 text-white" />
                               </span>
                             ) : (
                               <span
                                 className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-rose-500 rounded-full border-2 border-white flex items-center justify-center"
-                                title={`Non pointé(e) au culte du dimanche ${selectedSunday}`}
+                                title={`Non pointé(e) au culte du dimanche ${formatSundayDateFr(selectedSunday)}`}
                               >
                                 <UserX className="w-2 text-white" />
                               </span>
@@ -824,9 +948,7 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                                 }`}
                               >
                                 {isPresentThisSunday
-                                  ? matchedRecord
-                                    ? `Présent (${matchedRecord.culte})`
-                                    : 'Présent'
+                                  ? `Présent (${Array.from(new Set(matchedRecords.map((r) => formatCulteShortLabel(r.culte)))).join(' & ')})`
                                   : 'Absent'}
                               </span>
                             </div>
@@ -842,29 +964,42 @@ export const DepartmentsView: React.FC<DepartmentsViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Member Quick WhatsApp/Phone */}
+                        {/* Member Quick WhatsApp/Phone + Check-in */}
                         <div className="flex items-center gap-1 shrink-0">
-                          {member.telephone && (
-                            <a
-                              href={`https://wa.me/${member.telephone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                `Bonjour ${member.prenom}, je te contacte au sujet du ${activeSelectedDept.name}.`
-                              )}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
-                              title="WhatsApp direct"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                            </a>
+                          {cleanDigits && (
+                            <>
+                              <a
+                                href={whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                                title={isPresentThisSunday ? 'WhatsApp direct' : 'Prendre des nouvelles (WhatsApp)'}
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              </a>
+                              <a
+                                href={`tel:${phone.replace(/\s+/g, '')}`}
+                                className="p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+                                title="Appeler"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                              </a>
+                            </>
                           )}
-                          {member.telephone && (
-                            <a
-                              href={`tel:${member.telephone.replace(/\s+/g, '')}`}
-                              className="p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
-                              title="Appeler"
+                          {!isPresentThisSunday && onAddPresence && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickMarkDeptPresent(
+                                  member,
+                                  selectedCulteFilter === 'CULTE_2_10H30' ? 'CULTE_2_10H30' : 'CULTE_1_07H30'
+                                )
+                              }
+                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold transition-colors"
+                              title="Marquer présent au culte"
                             >
-                              <Phone className="w-3.5 h-3.5" />
-                            </a>
+                              + Présent
+                            </button>
                           )}
                         </div>
                       </div>

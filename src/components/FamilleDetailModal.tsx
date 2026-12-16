@@ -19,10 +19,28 @@ import {
   Plus,
   Image as ImageIcon,
   Sparkles,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { FamilleHonneur, FamilleHonneurInscription, FamilleReunionPhoto, UserProfile, CultePresenceRecord } from '../types';
+import {
+  FamilleHonneur,
+  FamilleHonneurInscription,
+  FamilleReunionPhoto,
+  UserProfile,
+  CultePresenceRecord,
+  CulteServiceType,
+} from '../types';
 import { getDirectionsUrl, formatDistance } from '../data/famillesHonneurData';
-import { computeCompartmentPresence, KNOWN_SUNDAYS, getAllSundayDates } from '../utils/presenceUtils';
+import {
+  cleanPhoneNumber,
+  CompartmentPresenceStatus,
+  computeCompartmentPresence,
+  formatCulteShortLabel,
+  formatSundayDateFr,
+  generatePastoralWhatsAppLink,
+  KNOWN_SUNDAYS,
+  getAllSundayDates,
+} from '../utils/presenceUtils';
 import { UserX } from 'lucide-react';
 
 interface FamilleDetailModalProps {
@@ -34,6 +52,7 @@ interface FamilleDetailModalProps {
   onJoin: (famille: FamilleHonneur) => void;
   onUpdateFamille?: (updated: FamilleHonneur) => void;
   onAddInscription?: (inscription: FamilleHonneurInscription) => void;
+  onAddPresence?: (presence: CultePresenceRecord) => Promise<void> | void;
   onLaunchGps?: (famille: FamilleHonneur) => void;
   initialTab?: 'berger' | 'hote_maison' | 'photos_reunions' | 'inscription' | 'localisation';
 }
@@ -47,6 +66,7 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
   onJoin,
   onUpdateFamille,
   onAddInscription,
+  onAddPresence,
   onLaunchGps,
   initialTab = 'berger',
 }) => {
@@ -95,14 +115,66 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
   // Sunday presence tracking in Famille d'Honneur
   const allSundays = React.useMemo(() => getAllSundayDates(presences), [presences]);
   const [selectedSunday, setSelectedSunday] = useState<string>(() => allSundays[0] || KNOWN_SUNDAYS[0]);
+  const [selectedCulteFilter, setSelectedCulteFilter] = useState<'TOUS' | CulteServiceType>('TOUS');
   const [presenceSubTab, setPresenceSubTab] = useState<'all' | 'presents' | 'absents'>('all');
+  const [isCopiedAbsents, setIsCopiedAbsents] = useState(false);
 
-  const familyPresenceStatus = React.useMemo(() => {
+  const familyPresenceStatus = React.useMemo<CompartmentPresenceStatus<FamilleHonneurInscription>>(() => {
     if (familyInscriptions.length === 0) {
-      return { presents: [], absents: [], chronicAbsents: [], presenceRatio: 0, matchedRecordsMap: new Map() };
+      return {
+        all: [],
+        presents: [],
+        absents: [],
+        chronicAbsents: [],
+        presenceRatio: 0,
+        selectedSunday,
+        matchedRecordsMap: new Map(),
+        matchedRecordsListMap: new Map(),
+      };
     }
-    return computeCompartmentPresence(familyInscriptions, presences, selectedSunday, allSundays);
-  }, [familyInscriptions, presences, selectedSunday, allSundays]);
+    return computeCompartmentPresence(
+      familyInscriptions,
+      presences,
+      selectedSunday,
+      allSundays,
+      selectedCulteFilter
+    );
+  }, [familyInscriptions, presences, selectedSunday, allSundays, selectedCulteFilter]);
+
+  const handleQuickMarkFamilyPresent = async (
+    member: FamilleHonneurInscription,
+    culte: CulteServiceType
+  ) => {
+    if (!onAddPresence) return;
+    const record: CultePresenceRecord = {
+      id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dateDimanche: selectedSunday,
+      culte,
+      culteLabel: culte === 'CULTE_1_07H30' ? '1er Culte (07h30)' : '2ème Culte (10h30)',
+      memberId: member.userId || member.id,
+      nom: member.nom,
+      prenom: member.prenom,
+      telephone: member.telephone || member.whatsapp || '',
+      tribeId: 'ruben',
+      tribeName: famille.nom,
+      quartier: member.quartier || famille.quartier,
+      statutMembre: 'MEMBRE_REGULIER',
+      confirmeAt: new Date().toISOString(),
+      source: 'PASTEUR_MANUEL',
+      notes: `Pointé par le Berger de ${famille.nom}`,
+    };
+    await onAddPresence(record);
+  };
+
+  const handleCopyFamilyAbsents = () => {
+    const lines = familyPresenceStatus.absents.map(
+      (m, i) => `${i + 1}. ${m.prenom} ${m.nom} — ${m.telephone || m.whatsapp || 'N° non renseigné'} (${m.quartier})`
+    );
+    const header = `📋 *Absents ${famille.nom} — Dimanche ${formatSundayDateFr(selectedSunday)} (${familyPresenceStatus.absents.length})*\n\n`;
+    navigator.clipboard.writeText(header + lines.join('\n'));
+    setIsCopiedAbsents(true);
+    setTimeout(() => setIsCopiedAbsents(false), 2500);
+  };
 
   // File upload helper for house or meeting photo
   const handleFileUpload = (
@@ -1062,13 +1134,17 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
               <div className="space-y-3 pt-2 border-t border-slate-200">
                 <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2.5">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36]">
+                    <div className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36] flex-wrap">
                       <Calendar className="w-3.5 h-3.5 text-[#C59A27]" />
-                      <span>Pointage Dominical • Culte ({familyPresenceStatus.presents.length}/{familyInscriptions.length} présents)</span>
+                      <span>
+                        Pointage Dominical • Culte ({familyPresenceStatus.presents.length}/{familyInscriptions.length} présents)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black">
+                        {familyPresenceStatus.presenceRatio}%
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold text-slate-500">Dimanche :</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <select
                         value={selectedSunday}
                         onChange={(e) => setSelectedSunday(e.target.value)}
@@ -1076,52 +1152,82 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
                       >
                         {allSundays.map((d) => (
                           <option key={d} value={d}>
-                            Dimanche {d}
+                            Dimanche {formatSundayDateFr(d)}
                           </option>
                         ))}
                       </select>
+
+                      <div className="flex items-center gap-0.5 p-0.5 bg-white border border-slate-200 rounded-xl">
+                        {(['TOUS', 'CULTE_1_07H30', 'CULTE_2_10H30'] as const).map((cf) => (
+                          <button
+                            key={cf}
+                            type="button"
+                            onClick={() => setSelectedCulteFilter(cf)}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black transition-all ${
+                              selectedCulteFilter === cf
+                                ? 'bg-[#0A3D36] text-white'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {cf === 'TOUS' ? 'Tous' : formatCulteShortLabel(cf)}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Sub-tabs: Tous / Présents / Absents */}
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPresenceSubTab('all')}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                        presenceSubTab === 'all'
-                          ? 'bg-[#0A3D36] text-white'
-                          : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      Tous ({familyInscriptions.length})
-                    </button>
+                  {/* Sub-tabs: Tous / Présents / Absents + Copier absents */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPresenceSubTab('all')}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
+                          presenceSubTab === 'all'
+                            ? 'bg-[#0A3D36] text-white'
+                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        Tous ({familyInscriptions.length})
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setPresenceSubTab('presents')}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                        presenceSubTab === 'presents'
-                          ? 'bg-emerald-700 text-white'
-                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>Présents ({familyPresenceStatus.presents.length})</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresenceSubTab('presents')}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
+                          presenceSubTab === 'presents'
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Présents ({familyPresenceStatus.presents.length})</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setPresenceSubTab('absents')}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                        presenceSubTab === 'absents'
-                          ? 'bg-rose-700 text-white'
-                          : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-                      }`}
-                    >
-                      <UserX className="w-3 h-3" />
-                      <span>Absents ({familyPresenceStatus.absents.length})</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresenceSubTab('absents')}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
+                          presenceSubTab === 'absents'
+                            ? 'bg-rose-700 text-white'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                        }`}
+                      >
+                        <UserX className="w-3 h-3" />
+                        <span>Absents ({familyPresenceStatus.absents.length})</span>
+                      </button>
+                    </div>
+
+                    {familyPresenceStatus.absents.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleCopyFamilyAbsents}
+                        className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-bold flex items-center gap-1 transition-all"
+                      >
+                        {isCopiedAbsents ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        <span>{isCopiedAbsents ? 'Copié !' : 'Copier absents'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1147,18 +1253,30 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
                         return true;
                       })
                       .map((member, idx) => {
-                        const isPresent = familyPresenceStatus.presents.some((p) => p.id === member.id);
-                        const matched = familyPresenceStatus.matchedRecordsMap.get(member.id);
+                        const matchedRecords = familyPresenceStatus.matchedRecordsListMap.get(member.id) || [];
+                        const isPresent = matchedRecords.length > 0;
+                        const phone = member.telephone || member.whatsapp || '';
+                        const cleanDigits = cleanPhoneNumber(phone);
+                        const whatsappUrl = isPresent
+                          ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(
+                              `Shalom ${member.prenom}, merci pour ta présence au culte ! Que Dieu te bénisse dans la ${famille.nom}.`
+                            )}`
+                          : generatePastoralWhatsAppLink(
+                              { prenom: member.prenom, nom: member.nom, numero: phone },
+                              famille.nom,
+                              'DIMANCHE_ABSENT',
+                              selectedSunday
+                            );
 
                         return (
                           <div
                             key={member.id || idx}
-                            className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition-colors ${
-                              isPresent ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-100'
+                            className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors ${
+                              isPresent ? 'bg-emerald-50/40 border-emerald-200' : 'bg-white border-rose-200/70'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5">
-                              <div className="relative">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="relative shrink-0">
                                 <div className="w-8 h-8 rounded-full bg-[#0A3D36] text-white flex items-center justify-center font-black text-xs">
                                   {member.prenom[0]}
                                   {member.nom[0]}
@@ -1166,29 +1284,30 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
                                 {isPresent ? (
                                   <span
                                     className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-white flex items-center justify-center"
-                                    title={`Présent(e) au culte du dimanche ${selectedSunday}`}
+                                    title={`Présent(e) au culte du dimanche ${formatSundayDateFr(selectedSunday)}`}
                                   >
                                     <CheckCircle2 className="w-2.5 h-2.5 text-white" />
                                   </span>
                                 ) : (
                                   <span
                                     className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-rose-500 rounded-full border-2 border-white flex items-center justify-center"
-                                    title={`Non pointé(e) au culte du dimanche ${selectedSunday}`}
+                                    title={`Non pointé(e) au culte du dimanche ${formatSundayDateFr(selectedSunday)}`}
                                   >
                                     <UserX className="w-2 text-white" />
                                   </span>
                                 )}
                               </div>
-                              <div>
-                                <span className="font-bold text-slate-900">
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900 truncate block">
                                   {member.prenom} {member.nom}
                                 </span>
-                                <span className="text-[11px] text-slate-500 block">
-                                  Quartier : {member.quartier}
+                                <span className="text-[11px] text-slate-500 truncate block">
+                                  {member.quartier} {phone ? `• ${phone}` : ''}
                                 </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-2">
+
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                                   isPresent
@@ -1197,11 +1316,46 @@ export const FamilleDetailModal: React.FC<FamilleDetailModalProps> = ({
                                 }`}
                               >
                                 {isPresent
-                                  ? matched
-                                    ? `Présent (${matched.culte})`
-                                    : 'Présent au Culte'
+                                  ? `Présent (${Array.from(new Set(matchedRecords.map((r) => formatCulteShortLabel(r.culte)))).join(' & ')})`
                                   : 'Absent'}
                               </span>
+
+                              {cleanDigits && (
+                                <>
+                                  <a
+                                    href={`tel:${phone.replace(/\s+/g, '')}`}
+                                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                                    title="Appeler"
+                                  >
+                                    <Phone className="w-3 h-3" />
+                                  </a>
+                                  <a
+                                    href={whatsappUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition-colors"
+                                    title={isPresent ? 'WhatsApp' : 'Relancer sur WhatsApp'}
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                  </a>
+                                </>
+                              )}
+
+                              {!isPresent && onAddPresence && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuickMarkFamilyPresent(
+                                      member,
+                                      selectedCulteFilter === 'CULTE_2_10H30' ? 'CULTE_2_10H30' : 'CULTE_1_07H30'
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold transition-colors"
+                                  title="Marquer présent au culte"
+                                >
+                                  + Présent
+                                </button>
+                              )}
                             </div>
                           </div>
                         );

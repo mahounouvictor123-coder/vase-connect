@@ -1,12 +1,13 @@
 import React from 'react';
 import { Home, Users2, Sparkles, ShoppingBag, User, Shield, Calendar, Heart, Crown } from 'lucide-react';
-import { PastorDelegation } from '../types';
+import { PastorDelegation, UserProfile } from '../types';
 
 interface MobileNavProps {
   activeTab: string;
   onSelectTab: (tab: string) => void;
   onOpenAssistant?: () => void;
   activeDelegation?: PastorDelegation | null;
+  currentUser?: UserProfile | null;
 }
 
 export const MobileNav: React.FC<MobileNavProps> = ({
@@ -14,6 +15,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   onSelectTab,
   onOpenAssistant,
   activeDelegation,
+  currentUser,
 }) => {
   const handleAssistant = () => {
     if (onOpenAssistant) {
@@ -134,8 +136,18 @@ export const MobileNav: React.FC<MobileNavProps> = ({
             activeTab === 'profil' ? 'text-[#0A3D36] font-bold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
-          <User className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5">Profil</span>
+          {currentUser ? (
+            <img
+              src={currentUser.photoUrl}
+              alt={currentUser.firstName}
+              className="w-5 h-5 rounded-full object-cover border border-[#C59A27]"
+            />
+          ) : (
+            <User className="w-5 h-5" />
+          )}
+          <span className="text-[10px] mt-0.5 truncate max-w-[68px]">
+            {currentUser ? currentUser.firstName : 'Profil'}
+          </span>
         </button>
       </div>
     </div>

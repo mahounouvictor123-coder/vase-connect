@@ -39,6 +39,8 @@ import {
   UserProfile,
   CultePresenceRecord,
   CulteServiceType,
+  DepartmentItem,
+  FamilleHonneurInscription,
   TribeInfo,
   TribeMember,
 } from '../../types';
@@ -52,6 +54,7 @@ import { PastorMembersDirectory } from './PastorMembersDirectory';
 import { PastorLeadershipManager } from './PastorLeadershipManager';
 import { PastorCloisonnementManager } from './PastorCloisonnementManager';
 import { PastorDelegation } from '../../types';
+import { buildUnifiedChurchDirectory } from '../../utils/presenceUtils';
 
 interface PastorSpaceViewProps {
   currentUser: UserProfile | null;
@@ -62,6 +65,9 @@ interface PastorSpaceViewProps {
   presences?: CultePresenceRecord[];
   tribes?: TribeInfo[];
   tribeMembers?: TribeMember[];
+  allMembers?: UserProfile[];
+  departments?: DepartmentItem[];
+  familleInscriptions?: FamilleHonneurInscription[];
   initialRapportFormId?: string;
   initialPastorTab?: 'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement';
   activeDelegation?: PastorDelegation | null;
@@ -86,6 +92,9 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
   presences = [],
   tribes = [],
   tribeMembers = [],
+  allMembers = [],
+  departments = [],
+  familleInscriptions = [],
   initialRapportFormId,
   initialPastorTab = 'inbox',
   activeDelegation,
@@ -182,6 +191,10 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
 
   // Unread reports count
   const newReportsCount = rapports.filter(r => r.statut === 'NOUVEAU').length;
+  const unifiedMembersCount = React.useMemo(
+    () => buildUnifiedChurchDirectory(tribeMembers, allMembers, departments, familleInscriptions).length,
+    [tribeMembers, allMembers, departments, familleInscriptions]
+  );
 
   // Filtered reports
   const filteredRapports = rapports.filter(r => {
@@ -463,9 +476,9 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
             >
               <Users className="w-4 h-4 text-[#E5B22F]" />
               <span>Effectif Total & Suivi des Brebis</span>
-              {tribeMembers.length > 0 && (
+              {unifiedMembersCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#C59A27] text-slate-950 text-[10px] font-black">
-                  {tribeMembers.length}
+                  {unifiedMembersCount}
                 </span>
               )}
             </button>
@@ -1178,6 +1191,9 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
           presences={presences}
           tribes={tribes}
           tribeMembers={tribeMembers}
+          allMembers={allMembers}
+          departments={departments}
+          familleInscriptions={familleInscriptions}
           currentUser={currentUser}
           onAddPresence={onAddPresence || (() => {})}
           onDeletePresence={onDeletePresence}
@@ -1189,6 +1205,9 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
       {activePastorTab === 'membres' && (
         <PastorMembersDirectory
           tribeMembers={tribeMembers}
+          allMembers={allMembers}
+          departments={departments}
+          familleInscriptions={familleInscriptions}
           tribes={tribes}
           presences={presences}
           currentUser={currentUser}

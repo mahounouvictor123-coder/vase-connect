@@ -17,15 +17,21 @@ import {
   Trash2,
   FileText,
   HelpCircle,
-  Clock
+  Clock,
+  Share2
 } from 'lucide-react';
 import { UserProfile, AvailabilityStatus } from '../types';
+import { compressImageFile } from '../utils/imageUpload';
+import { PhotoUploader } from './common/PhotoUploader';
 
 interface ProfessionalProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: UserProfile | null;
-  onUpdateProfile: (updated: Partial<UserProfile>) => void;
+  onUpdateProfile: (
+    updated: Partial<UserProfile>,
+    options?: { publishToFeed?: boolean; publishMessage?: string }
+  ) => void;
   onOpenAuth: () => void;
 }
 
@@ -130,6 +136,8 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
   const [phonePublic, setPhonePublic] = useState(currentUser.phonePublic);
   const [addressPublic, setAddressPublic] = useState(currentUser.addressPublic);
   const [photoUrl, setPhotoUrl] = useState(currentUser.photoUrl);
+  const [publishToFeed, setPublishToFeed] = useState(true);
+  const [publishMessage, setPublishMessage] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -149,17 +157,13 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
 
   const currentScore = calculateScore();
 
-  const handleFileUpload = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      alert('Veuillez sélectionner un fichier image valide.');
-      return;
+  const handleFileUpload = async (file: File) => {
+    try {
+      const compressed = await compressImageFile(file, 420, 0.82);
+      setPhotoUrl(compressed);
+    } catch {
+      // Ignore invalid image files cleanly
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const result = e.target?.result as string;
-      setPhotoUrl(result);
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleAddSkill = (sk: string) => {
@@ -194,28 +198,34 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateProfile({
-      firstName,
-      lastName,
-      profession,
-      bio,
-      city,
-      country,
-      departmentName,
-      skills,
-      activities,
-      experienceYears,
-      education,
-      portfolioUrl,
-      whatsappNumber,
-      status,
-      availableForOpportunities,
-      availableForMissions,
-      phonePublic,
-      addressPublic,
-      photoUrl,
-      completionScore: currentScore,
-    });
+    onUpdateProfile(
+      {
+        firstName,
+        lastName,
+        profession,
+        bio,
+        city,
+        country,
+        departmentName,
+        skills,
+        activities,
+        experienceYears,
+        education,
+        portfolioUrl,
+        whatsappNumber,
+        status,
+        availableForOpportunities,
+        availableForMissions,
+        phonePublic,
+        addressPublic,
+        photoUrl,
+        completionScore: currentScore,
+      },
+      {
+        publishToFeed,
+        publishMessage: publishMessage.trim() || undefined,
+      }
+    );
     onClose();
   };
 
@@ -333,39 +343,27 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
           {activeTab === 'identity' && (
             <div className="space-y-4 animate-fadeIn">
               {/* Photo Selector Row */}
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row items-center gap-4">
-                <img
-                  src={photoUrl}
-                  alt="Aperçu"
-                  className="w-16 h-16 rounded-2xl object-cover border-2 border-[#0A3D36] shadow-sm flex-shrink-0"
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                <PhotoUploader
+                  photoUrl={photoUrl}
+                  onChange={setPhotoUrl}
+                  label="Photo de profil (visible sur le fil social)"
+                  helperText="Importez votre vraie photo depuis votre téléphone ou ordinateur"
                 />
-                <div className="flex-1 text-center sm:text-left space-y-1">
-                  <p className="text-xs font-bold text-slate-800">Photo de profil professionnelle</p>
-                  <p className="text-[11px] text-slate-500">
-                    Importez votre photo ou choisissez un avatar représentatif :
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] font-semibold text-slate-500 mr-1">Ou avatar rapide :</span>
+                  {PRESET_AVATARS.map((av, idx) => (
                     <button
+                      key={idx}
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="px-2.5 py-1 bg-[#0A3D36] text-white rounded-lg text-[11px] font-bold flex items-center gap-1 hover:bg-[#135E54]"
+                      onClick={() => setPhotoUrl(av)}
+                      className={`w-7 h-7 rounded-lg overflow-hidden border-2 transition-transform hover:scale-110 ${
+                        photoUrl === av ? 'border-[#0A3D36] scale-105' : 'border-transparent'
+                      }`}
                     >
-                      <Upload className="w-3 h-3" />
-                      <span>Importer photo</span>
+                      <img src={av} alt="" className="w-full h-full object-cover" />
                     </button>
-                    {PRESET_AVATARS.map((av, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setPhotoUrl(av)}
-                        className={`w-7 h-7 rounded-lg overflow-hidden border-2 transition-transform hover:scale-110 ${
-                          photoUrl === av ? 'border-[#0A3D36] scale-105' : 'border-transparent'
-                        }`}
-                      >
-                        <img src={av} alt="" className="w-full h-full object-cover" />
-                      </button>
-                    ))}
-                  </div>
+                  ))}
                 </div>
               </div>
 
@@ -797,6 +795,31 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
           )}
         </form>
 
+        {/* Social Feed Publication Bar */}
+        <div className="px-4 sm:px-5 py-3 bg-emerald-50/90 border-t border-emerald-200 space-y-2 flex-shrink-0">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={publishToFeed}
+              onChange={(e) => setPublishToFeed(e.target.checked)}
+              className="w-4 h-4 accent-[#0A3D36] rounded shrink-0"
+            />
+            <span className="text-xs font-bold text-[#0A3D36] flex items-center gap-1.5">
+              <Share2 className="w-3.5 h-3.5 text-[#C59A27]" />
+              <span>Publier mon profil et ma photo sur le fil social public (visible par tous les visiteurs)</span>
+            </span>
+          </label>
+          {publishToFeed && (
+            <input
+              type="text"
+              value={publishMessage}
+              onChange={(e) => setPublishMessage(e.target.value)}
+              placeholder="Ajoutez un petit mot pour accompagner votre publication (optionnel)..."
+              className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs text-slate-800 focus:outline-hidden focus:border-[#0A3D36]"
+            />
+          )}
+        </div>
+
         {/* Footer controls */}
         <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-shrink-0">
           <button
@@ -827,7 +850,7 @@ export const ProfessionalProfileModal: React.FC<ProfessionalProfileModalProps> =
               className="px-6 py-2.5 bg-[#0A3D36] hover:bg-[#135E54] text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-2 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4 text-[#E5B22F]" />
-              <span>Enregistrer & Activer mon Profil</span>
+              <span>{publishToFeed ? 'Enregistrer & Publier sur le mur' : 'Enregistrer mon Profil'}</span>
             </button>
           </div>
         </div>

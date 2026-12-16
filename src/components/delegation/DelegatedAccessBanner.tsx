@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { PastorDelegation } from '../../types';
 import { AddToHomeScreenModal } from '../common/AddToHomeScreenModal';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
 
 interface DelegatedAccessBannerProps {
   delegation: PastorDelegation;
@@ -29,6 +30,15 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
   onOpenWelcomePortal,
 }) => {
   const [showAddToHomeModal, setShowAddToHomeModal] = useState(false);
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const handleInstallAction = async () => {
+    if (isInstallable) {
+      const outcome = await install();
+      if (outcome !== 'unavailable') return;
+    }
+    setShowAddToHomeModal(true);
+  };
 
   return (
     <>
@@ -39,7 +49,7 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
             <div className="relative shrink-0">
               <img
                 src="/pwa-192x192.png"
-                alt="Logo Vases Connect"
+                alt={delegation.nomBeneficiaire || delegation.titreRole}
                 className="w-10 h-10 rounded-2xl object-cover border-2 border-[#E5B22F] bg-[#0A3D36] shadow-sm"
               />
               <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-[#C59A27] rounded-full border border-white flex items-center justify-center">
@@ -49,22 +59,22 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
 
             <div>
               <div className="flex items-center gap-2 flex-wrap">
+                {delegation.nomBeneficiaire && (
+                  <span className="text-xs font-black text-amber-200">
+                    {delegation.nomBeneficiaire}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#C59A27]/20 border border-[#C59A27]/40 text-[#F5DE98] text-[10px] font-black uppercase tracking-wider">
                   <Shield className="w-3 h-3 text-[#E5B22F]" />
-                  <span>Accès Cloisonné Délégué par le Pasteur</span>
+                  <span>Espace Responsable</span>
                 </span>
                 <span className="font-mono text-[10px] bg-white/10 px-2 py-0.5 rounded-full text-amber-200">
                   {delegation.codeAccesCourt}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 text-xs font-black text-white mt-0.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-white/90 mt-0.5">
                 <span>{delegation.titreRole}</span>
-                {delegation.nomBeneficiaire && (
-                  <span className="text-amber-200 font-normal hidden sm:inline">
-                    • {delegation.nomBeneficiaire}
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -84,13 +94,15 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
             )}
 
             {/* BOUTON CLÉ : AJOUTER À L'ÉCRAN D'ACCUEIL AVEC LOGO VASES CONNECT */}
-            <button
-              onClick={() => setShowAddToHomeModal(true)}
-              className="flex items-center gap-2 bg-gradient-to-r from-[#C59A27] to-[#E5B22F] hover:from-[#d4a92c] hover:to-[#f0c246] text-[#062722] font-black px-3.5 py-1.5 rounded-xl text-xs shadow-md transition-all hover:scale-102 active:scale-95 cursor-pointer"
-            >
-              <Smartphone className="w-4 h-4 text-[#062722]" />
-              <span>Ajouter à l'écran (App)</span>
-            </button>
+            {!isInstalled && (
+              <button
+                onClick={handleInstallAction}
+                className="flex items-center gap-2 bg-gradient-to-r from-[#C59A27] to-[#E5B22F] hover:from-[#d4a92c] hover:to-[#f0c246] text-[#062722] font-black px-3.5 py-1.5 rounded-xl text-xs shadow-md transition-all hover:scale-102 active:scale-95 cursor-pointer"
+              >
+                <Smartphone className="w-4 h-4 text-[#062722]" />
+                <span>Installer l'App</span>
+              </button>
+            )}
 
             {onExitDelegation && (
               <button

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Logo } from './Logo';
 import { Bell, Sparkles, User, Shield, Check, LogIn, ChevronDown, ArrowLeft, Home, Crown, Users, BookOpen, Share2, Heart, Smartphone } from 'lucide-react';
 import { UserProfile, Role, AppNotification, PastorDelegation } from '../types';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface HeaderProps {
   activeTab: string;
@@ -14,6 +15,7 @@ interface HeaderProps {
   onOpenInvite?: () => void;
   onOpenAddToHomeScreen?: () => void;
   onOpenWelcomePortal?: () => void;
+  onClearNotifications?: () => void;
   allMembers?: UserProfile[];
   activeDelegation?: PastorDelegation | null;
 }
@@ -29,11 +31,23 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenInvite,
   onOpenAddToHomeScreen,
   onOpenWelcomePortal,
+  onClearNotifications,
   allMembers = [],
   activeDelegation,
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const handleInstallButtonClick = async () => {
+    if (isInstallable) {
+      const outcome = await install();
+      if (outcome !== 'unavailable') return;
+    }
+    if (onOpenAddToHomeScreen) {
+      onOpenAddToHomeScreen();
+    }
+  };
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -127,15 +141,15 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Right: Actions & Profile */}
         <div className="flex items-center gap-2">
           {/* Bouton Ajouter l'application à l'écran */}
-          {onOpenAddToHomeScreen && (
+          {!isInstalled && (onOpenAddToHomeScreen || isInstallable) && (
             <button
-              onClick={onOpenAddToHomeScreen}
+              onClick={handleInstallButtonClick}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0A3D36] to-[#135E54] hover:from-[#062722] hover:to-[#0A3D36] text-amber-200 border border-[#C59A27]/60 text-xs font-bold transition-all shadow-xs hover:scale-102 active:scale-95 cursor-pointer"
               title="Installer l'application Vases Connect sur votre écran d'accueil"
             >
               <Smartphone className="w-3.5 h-3.5 text-[#E5B22F]" />
               <span className="hidden sm:inline font-black">📲 Installer l'App</span>
-              <span className="sm:hidden font-black">App</span>
+              <span className="sm:hidden font-black">Installer</span>
             </button>
           )}
 
@@ -180,7 +194,18 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 p-3 z-50 animate-in fade-in slide-in-from-top-2">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2">
                   <h4 className="text-xs font-bold text-[#0A3D36]">Notifications</h4>
-                  <span className="text-[10px] text-slate-400">{notifications.length} récentes</span>
+                  <div className="flex items-center gap-2">
+                    {unreadCount > 0 && onClearNotifications && (
+                      <button
+                        type="button"
+                        onClick={onClearNotifications}
+                        className="text-[10px] font-bold text-[#0A3D36] hover:underline cursor-pointer"
+                      >
+                        Tout lire
+                      </button>
+                    )}
+                    <span className="text-[10px] text-slate-400">{notifications.length} récentes</span>
+                  </div>
                 </div>
                 <div className="space-y-2 max-h-64 overflow-y-auto">
                   {notifications.map(notif => (
@@ -209,17 +234,17 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="relative">
               <button
                 onClick={() => setShowUserMenu(!showUserMenu)}
-                className="flex items-center gap-2 p-1 pl-2 pr-2.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors"
+                className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors max-w-[165px] sm:max-w-[230px]"
               >
                 <img
                   src={currentUser.photoUrl}
-                  alt={currentUser.firstName}
-                  className="w-7 h-7 rounded-full object-cover border border-[#C59A27]"
+                  alt={`${currentUser.firstName} ${currentUser.lastName}`}
+                  className="w-7 h-7 rounded-full object-cover border border-[#C59A27] shrink-0"
                 />
-                <span className="hidden sm:inline-block text-xs font-semibold text-slate-800">
-                  {currentUser.firstName}
+                <span className="text-xs font-bold text-slate-800 truncate">
+                  {currentUser.firstName} {currentUser.lastName}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
               {/* User switcher & options dropdown */}

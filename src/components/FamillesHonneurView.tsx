@@ -46,6 +46,7 @@ interface FamillesHonneurViewProps {
   rapportTemplates?: RapportTemplate[];
   onSaveFamille: (famille: FamilleHonneur) => void;
   onSaveInscription: (inscription: FamilleHonneurInscription) => void;
+  onAddPresence?: (presence: CultePresenceRecord) => Promise<void> | void;
   onSubmitReport?: (rapport: RapportSoumis) => void;
   onBackToHome?: () => void;
   onOpenAuth?: () => void;
@@ -59,6 +60,7 @@ export const FamillesHonneurView: React.FC<FamillesHonneurViewProps> = ({
   rapportTemplates = [],
   onSaveFamille,
   onSaveInscription,
+  onAddPresence,
   onSubmitReport,
   onBackToHome,
   onOpenAuth,
@@ -1052,6 +1054,7 @@ export const FamillesHonneurView: React.FC<FamillesHonneurViewProps> = ({
           onAddInscription={inscription => {
             onSaveInscription(inscription);
           }}
+          onAddPresence={onAddPresence}
         />
       )}
 

@@ -20,17 +20,34 @@ import {
   ShieldAlert,
   Flame,
 } from 'lucide-react';
-import { CultePresenceRecord, CulteServiceType, TribeId, TribeInfo, TribeMember, UserProfile } from '../../types';
 import {
+  CultePresenceRecord,
+  CulteServiceType,
+  DepartmentItem,
+  FamilleHonneurInscription,
+  TribeId,
+  TribeInfo,
+  TribeMember,
+  UserProfile,
+} from '../../types';
+import {
+  buildUnifiedChurchDirectory,
+  cleanPhoneNumber,
   computeMemberAssiduity,
+  formatCulteShortLabel,
+  formatSundayDateFr,
   getAllSundayDates,
   generatePastoralWhatsAppLink,
+  getMemberPhone,
   MemberAssiduityProfile,
-  MemberAssiduityStatus,
+  UnifiedChurchMember,
 } from '../../utils/presenceUtils';
 
 interface PastorMembersDirectoryProps {
   tribeMembers: TribeMember[];
+  allMembers?: UserProfile[];
+  departments?: DepartmentItem[];
+  familleInscriptions?: FamilleHonneurInscription[];
   tribes: TribeInfo[];
   presences: CultePresenceRecord[];
   currentUser?: UserProfile | null;
@@ -40,11 +57,12 @@ interface PastorMembersDirectoryProps {
 
 export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
   tribeMembers,
+  allMembers = [],
+  departments = [],
+  familleInscriptions = [],
   tribes,
   presences,
-  currentUser,
   onAddPresence,
-  onSelectTribe,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTribeFilter, setSelectedTribeFilter] = useState<'TOUTES' | TribeId>('TOUTES');
@@ -54,10 +72,14 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
   const sundayDates = useMemo(() => getAllSundayDates(presences), [presences]);
   const latestSunday = sundayDates[0] || '2026-09-20';
 
-  // Compute assiduity profiles for all members
-  const memberProfiles = useMemo<MemberAssiduityProfile[]>(() => {
-    return tribeMembers.map((member) => computeMemberAssiduity(member, presences, sundayDates));
-  }, [tribeMembers, presences, sundayDates]);
+  const unifiedMembers = useMemo<UnifiedChurchMember[]>(() => {
+    return buildUnifiedChurchDirectory(tribeMembers, allMembers, departments, familleInscriptions);
+  }, [tribeMembers, allMembers, departments, familleInscriptions]);
+
+  // Compute assiduity profiles for all unified church members
+  const memberProfiles = useMemo<MemberAssiduityProfile<UnifiedChurchMember>[]>(() => {
+    return unifiedMembers.map((member) => computeMemberAssiduity(member, presences, sundayDates));
+  }, [unifiedMembers, presences, sundayDates]);
 
   // Aggregate statistics
   const stats = useMemo(() => {
@@ -88,13 +110,15 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
         const q = searchQuery.toLowerCase().trim();
 
         // Search match
+        const phone = getMemberPhone(m);
         const matchesQuery =
           !q ||
           m.nom.toLowerCase().includes(q) ||
           m.prenom.toLowerCase().includes(q) ||
-          m.numero.includes(q) ||
+          phone.includes(q) ||
           (m.quartier && m.quartier.toLowerCase().includes(q)) ||
-          m.roleInTribe.toLowerCase().includes(q);
+          m.roleInTribe.toLowerCase().includes(q) ||
+          m.departmentNames.some((d) => d.toLowerCase().includes(q));
 
         // Tribe match
         const matchesTribe =
@@ -132,18 +156,18 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
   }, [memberProfiles, searchQuery, selectedTribeFilter, statusFilter, sortBy]);
 
   // Quick action: validate member presence
-  const handleQuickValidate = async (member: TribeMember, culte: CulteServiceType) => {
+  const handleQuickValidate = async (member: UnifiedChurchMember, culte: CulteServiceType) => {
     if (!onAddPresence) return;
     const tribeObj = tribes.find((t) => t.id === member.tribeId);
     const record: CultePresenceRecord = {
-      id: 'cp-' + Date.now(),
+      id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       dateDimanche: latestSunday,
       culte,
       culteLabel: culte === 'CULTE_1_07H30' ? '1er Culte (07h30)' : '2ème Culte (10h30)',
       memberId: member.id,
       nom: member.nom,
       prenom: member.prenom,
-      telephone: member.numero,
+      telephone: getMemberPhone(member),
       tribeId: member.tribeId,
       tribeName: tribeObj ? tribeObj.name : member.tribeId,
       quartier: member.quartier,
@@ -163,13 +187,13 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#C59A27]/20 border border-[#C59A27]/40 text-[#F5DE98] text-xs font-black uppercase tracking-wider">
               <Users className="w-3.5 h-3.5" />
-              <span>Annuaire & Effectif Global de l'Église</span>
+              <span>Annuaire & Effectif Global Unifié de l'Église</span>
             </div>
             <h2 className="text-xl sm:text-3xl font-black tracking-tight">
               Effectif Total des Membres & Suivi des Brebis
             </h2>
             <p className="text-xs sm:text-sm text-slate-200 max-w-3xl leading-relaxed">
-              Consultez l'ensemble des <strong>{tribeMembers.length} fidèles</strong> répartis dans les 12 Tribus. Identifiez automatiquement les membres qui ne viennent plus depuis un moment afin d'organiser les relances fraternelles et les visites pastorales.
+              Consultez l'ensemble des <strong>{unifiedMembers.length} fidèles</strong> (12 Tribus, Annuaire, Départements et Familles d'Honneur). Identifiez automatiquement les membres qui ne viennent plus depuis un moment afin d'organiser les relances fraternelles et les visites pastorales.
             </p>
           </div>
 
@@ -205,7 +229,7 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
             <span>Effectif Total</span>
           </div>
           <div className="text-2xl font-black mt-1">{stats.total}</div>
-          <div className="text-[10px] opacity-70 mt-0.5">Membres des 12 Tribus</div>
+          <div className="text-[10px] opacity-70 mt-0.5">Tous compartiments</div>
         </div>
 
         {/* Présents Récents / Réguliers */}
@@ -437,14 +461,16 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredProfiles.map(({ member, status, consecutiveAbsencesCount, lastPresence, totalPresencesCount, isChronicAbsent, statusLabel, badgeBg, badgeTextColor }) => {
+            {filteredProfiles.map(({ member, status, consecutiveAbsencesCount, lastPresence, isChronicAbsent, statusLabel, badgeBg, badgeTextColor }) => {
               const tribeObj = tribes.find((t) => t.id === member.tribeId);
-              const tribeName = tribeObj ? tribeObj.name : member.tribeId;
+              const tribeName = tribeObj && member.hasTribeAssigned ? tribeObj.name : 'Tribu à confirmer';
+              const phone = getMemberPhone(member);
+              const cleanDigits = cleanPhoneNumber(phone);
 
               const pastoralWhatsAppUrl = generatePastoralWhatsAppLink(
-                member,
-                tribeName,
-                isChronicAbsent ? 'ABSENT_PROLONGE' : 'DIMANCHE_ABSENT',
+                { prenom: member.prenom, nom: member.nom, numero: phone },
+                tribeObj && member.hasTribeAssigned ? `Tribu de ${tribeName}` : 'Église Vases d\'Honneur',
+                status === 'REGULIER' ? 'ENCOURAGEMENT' : isChronicAbsent ? 'ABSENT_PROLONGE' : 'DIMANCHE_ABSENT',
                 latestSunday
               );
 
@@ -483,7 +509,9 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
                           </h4>
                           <div className="flex items-center gap-1.5 text-xs text-slate-500">
                             <Crown className="w-3 h-3 text-[#C59A27]" />
-                            <span className="font-bold text-[#0A3D36]">Tribu de {tribeName}</span>
+                            <span className="font-bold text-[#0A3D36]">
+                              {member.hasTribeAssigned ? `Tribu de ${tribeName}` : tribeName}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -496,15 +524,31 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
                       </span>
                     </div>
 
+                    {/* Compartiments badges */}
+                    {(member.departmentNames.length > 0 || member.familleIds.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {member.departmentNames.slice(0, 2).map((dn) => (
+                          <span key={dn} className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">
+                            {dn}
+                          </span>
+                        ))}
+                        {member.familleIds.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                            Famille d'Honneur
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {/* Member Details */}
                     <div className="p-3 bg-slate-50 rounded-2xl space-y-1.5 text-xs text-slate-600">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400">Rôle dans la tribu :</span>
+                        <span className="text-slate-400">Rôle :</span>
                         <span className="font-bold text-slate-800">{member.roleInTribe}</span>
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400">Quartier de résidence :</span>
+                        <span className="text-slate-400">Quartier :</span>
                         <span className="font-medium text-slate-800 truncate ml-2">
                           {member.quartier || 'Non renseigné'}
                         </span>
@@ -512,7 +556,7 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
 
                       <div className="flex items-center justify-between">
                         <span className="text-slate-400">Téléphone :</span>
-                        <span className="font-bold text-slate-900">{member.numero}</span>
+                        <span className="font-bold text-slate-900">{phone || 'Non renseigné'}</span>
                       </div>
 
                       {/* Last presence date */}
@@ -524,7 +568,7 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
                           }`}
                         >
                           {lastPresence
-                            ? `${lastPresence.dateDimanche} (${lastPresence.culteLabel.split(' ')[0]})`
+                            ? `${formatSundayDateFr(lastPresence.dateDimanche)} (${formatCulteShortLabel(lastPresence.culte)})`
                             : 'Jamais enregistré'}
                         </span>
                       </div>
@@ -546,24 +590,30 @@ export const PastorMembersDirectory: React.FC<PastorMembersDirectoryProps> = ({
                   {/* Actions Footer */}
                   <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <a
-                        href={`tel:${member.numero.replace(/\s+/g, '')}`}
-                        className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
-                        title="Appeler par téléphone"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                      </a>
+                      {cleanDigits ? (
+                        <>
+                          <a
+                            href={`tel:${phone.replace(/\s+/g, '')}`}
+                            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                            title="Appeler par téléphone"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
 
-                      <a
-                        href={pastoralWhatsAppUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-xs transition-all hover:scale-102"
-                        title="Envoyer un message pastoral par WhatsApp"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Relance WhatsApp</span>
-                      </a>
+                          <a
+                            href={pastoralWhatsAppUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-xs transition-all hover:scale-102"
+                            title="Envoyer un message pastoral par WhatsApp"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>{status === 'REGULIER' ? 'WhatsApp' : 'Relance WhatsApp'}</span>
+                          </a>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 italic">Aucun n° enregistré</span>
+                      )}
                     </div>
 
                     {/* Quick check-in buttons if member is actually present */}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { X, ShieldCheck, MessageCircle, Phone, MapPin } from 'lucide-react';
 import { Header } from './components/Header';
 import { MobileNav } from './components/MobileNav';
 import { NavigationBreadcrumb } from './components/NavigationBreadcrumb';
@@ -99,7 +100,16 @@ export default function App() {
   const [products, setProducts] = useState<ProductItem[]>(MOCK_PRODUCTS);
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>(MOCK_OPPORTUNITIES);
   const [ads, setAds] = useState<MemberAd[]>(MOCK_MEMBER_ADS);
-  const [posts, setPosts] = useState<CommunityPost[]>(MOCK_COMMUNITY_POSTS);
+  const [posts, setPosts] = useState<CommunityPost[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_community_posts');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_COMMUNITY_POSTS;
+  });
   const [notifications, setNotifications] = useState<NotificationItem[]>(MOCK_NOTIFICATIONS);
   const [gateMembers, setGateMembers] = useState<GateMemberProfile[]>(INITIAL_GATE_MEMBERS);
   const [selectedGateIdForView, setSelectedGateIdForView] = useState<InfluenceGateId | undefined>(undefined);
@@ -119,7 +129,16 @@ export default function App() {
   const [famillesHonneur, setFamillesHonneur] = useState<FamilleHonneur[]>(INITIAL_FAMILLES_HONNEUR);
   const [familleInscriptions, setFamilleInscriptions] = useState<FamilleHonneurInscription[]>(INITIAL_FAMILLE_INSCRIPTIONS);
   const [cultes, setCultes] = useState<CulteResume[]>(INITIAL_CULTES_RESUMES);
-  const [cultesPresences, setCultesPresences] = useState<CultePresenceRecord[]>(INITIAL_CULTE_PRESENCES);
+  const [cultesPresences, setCultesPresences] = useState<CultePresenceRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_cultes_presences');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_CULTE_PRESENCES;
+  });
   const [presenceParamDate, setPresenceParamDate] = useState<string | undefined>(undefined);
   const [presenceParamCulte, setPresenceParamCulte] = useState<CulteServiceType | undefined>(undefined);
   const [rapportTemplates, setRapportTemplates] = useState<RapportTemplate[]>(INITIAL_RAPPORT_TEMPLATES);
@@ -185,6 +204,7 @@ export default function App() {
     return null;
   });
   const [showAddToHomeScreenModal, setShowAddToHomeScreenModal] = useState<boolean>(false);
+  const [selectedMemberPreview, setSelectedMemberPreview] = useState<UserProfile | null>(null);
 
   const handleAddCoeurDemande = (newDemande: CoeurDemandeAide) => {
     setCoeurDemandes(prev => {
@@ -321,6 +341,30 @@ export default function App() {
       if (data.familleInscriptions && Array.isArray(data.familleInscriptions)) {
         setFamilleInscriptions(data.familleInscriptions);
       }
+      if (data.cultesPresences && Array.isArray(data.cultesPresences)) {
+        setCultesPresences(data.cultesPresences);
+        try {
+          localStorage.setItem('vases_cultes_presences', JSON.stringify(data.cultesPresences));
+        } catch {}
+      }
+      if (data.posts && Array.isArray(data.posts) && data.posts.length > 0) {
+        let likedSet = new Set<string>();
+        try {
+          const likedRaw = localStorage.getItem('vases_liked_post_ids');
+          if (likedRaw) {
+            const parsedLiked = JSON.parse(likedRaw);
+            if (Array.isArray(parsedLiked)) likedSet = new Set(parsedLiked);
+          }
+        } catch {}
+        const hydratedPosts: CommunityPost[] = data.posts.map((p: CommunityPost) => ({
+          ...p,
+          likedByCurrentUser: likedSet.has(p.id),
+        }));
+        setPosts(hydratedPosts);
+        try {
+          localStorage.setItem('vases_community_posts', JSON.stringify(hydratedPosts));
+        } catch {}
+      }
     } catch {
       // Ignoré en arrière-plan
     }
@@ -380,7 +424,29 @@ export default function App() {
 
   const handleUserLoginSuccess = (user: UserProfile) => {
     setCurrentUser(user);
+    const fullNameLower = `${user.firstName} ${user.lastName}`.trim().toLowerCase();
+    if (user.role === 'MEMBRE' || user.role === 'PASTEUR') {
+      setActiveDelegation(null);
+      try {
+        localStorage.removeItem('vases_active_delegation');
+      } catch {}
+    } else if (user.role === 'RESPONSABLE') {
+      try {
+        const storedDelStr = localStorage.getItem('vases_active_delegation');
+        if (storedDelStr) {
+          const storedDel = JSON.parse(storedDelStr);
+          if (
+            storedDel?.nomBeneficiaire &&
+            storedDel.nomBeneficiaire.trim().toLowerCase() !== fullNameLower
+          ) {
+            setActiveDelegation(null);
+            localStorage.removeItem('vases_active_delegation');
+          }
+        }
+      } catch {}
+    }
     try {
+      localStorage.setItem('vases_user_onboarded', 'true');
       localStorage.setItem('vases_current_user', JSON.stringify(user));
     } catch {
       // Ignore
@@ -398,8 +464,10 @@ export default function App() {
 
   const handleUserLogout = () => {
     setCurrentUser(null);
+    setActiveDelegation(null);
     try {
       localStorage.removeItem('vases_current_user');
+      localStorage.removeItem('vases_active_delegation');
     } catch {
       // Ignore
     }
@@ -674,12 +742,16 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Fetch live Cultes Presences
+    // Fetch live Cultes Presences (supports both array response and { presences } object)
     fetch('/api/pastor/cultes-presences')
       .then(res => res.json())
       .then(data => {
-        if (data && Array.isArray(data.presences) && data.presences.length > 0) {
-          setCultesPresences(data.presences);
+        const list = Array.isArray(data) ? data : data && Array.isArray(data.presences) ? data.presences : null;
+        if (list && list.length > 0) {
+          setCultesPresences(list);
+          try {
+            localStorage.setItem('vases_cultes_presences', JSON.stringify(list));
+          } catch {}
         }
       })
       .catch(() => {});
@@ -721,6 +793,10 @@ export default function App() {
     setProducts(prev => [newProduct, ...prev]);
   };
 
+  const handleDeleteProduct = (id: string) => {
+    setProducts(prev => prev.filter(p => p.id !== id));
+  };
+
   const handleAddOpportunity = (newOpp: OpportunityItem) => {
     setOpportunities(prev => [newOpp, ...prev]);
   };
@@ -729,40 +805,242 @@ export default function App() {
     setAds(prev => [newAd, ...prev]);
   };
 
+  const buildProfilePost = (user: UserProfile, customMessage?: string): CommunityPost => {
+    const fallbackBio = user.bio && user.bio.trim().length > 0
+      ? user.bio
+      : `Je suis ${user.firstName} ${user.lastName}, ${user.profession} à ${user.city || 'Cotonou'} (${user.departmentName}).`;
+    return {
+      id: 'post-prof-' + user.id + '-' + Date.now(),
+      authorId: user.id,
+      authorName: `${user.firstName} ${user.lastName}`,
+      authorProfession: user.profession,
+      authorPhoto: user.photoUrl,
+      authorDepartment: user.departmentName,
+      authorCity: user.city || 'Cotonou',
+      authorTribe: user.tribeId,
+      authorSkills: user.skills,
+      authorBio: user.bio,
+      authorPhone: user.phonePublic ? user.phone : undefined,
+      authorWhatsapp: user.phonePublic ? (user.whatsappNumber || user.phone) : undefined,
+      phonePublic: user.phonePublic,
+      category: 'PROFIL',
+      categoryLabel: 'Profil Publié',
+      content: customMessage && customMessage.trim().length > 0 ? customMessage.trim() : fallbackBio,
+      imageUrl: user.photoUrl,
+      likesCount: 1,
+      likedByCurrentUser: true,
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+  };
+
   const handleAddPost = (newPost: CommunityPost) => {
-    setPosts(prev => [newPost, ...prev]);
+    setPosts(prev => {
+      const updated = [newPost, ...prev.filter(p => p.id !== newPost.id)];
+      try {
+        localStorage.setItem('vases_community_posts', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+    if (newPost.likedByCurrentUser) {
+      try {
+        const likedRaw = localStorage.getItem('vases_liked_post_ids');
+        const likedArr: string[] = likedRaw ? JSON.parse(likedRaw) : [];
+        if (!likedArr.includes(newPost.id)) {
+          localStorage.setItem('vases_liked_post_ids', JSON.stringify([...likedArr, newPost.id]));
+        }
+      } catch {}
+    }
+    fetch('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newPost),
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
+  };
+
+  const handlePublishProfilePost = (userSnapshot: UserProfile, caption?: string) => {
+    const profilePost = buildProfilePost(userSnapshot, caption);
+    handleAddPost(profilePost);
   };
 
   const handleLikePost = (postId: string) => {
-    setPosts(prev =>
-      prev.map(p => {
+    let delta = 1;
+    try {
+      const likedRaw = localStorage.getItem('vases_liked_post_ids');
+      const likedArr: string[] = likedRaw ? JSON.parse(likedRaw) : [];
+      const alreadyLiked = likedArr.includes(postId);
+      delta = alreadyLiked ? -1 : 1;
+      const nextLiked = alreadyLiked
+        ? likedArr.filter(id => id !== postId)
+        : [...likedArr, postId];
+      localStorage.setItem('vases_liked_post_ids', JSON.stringify(nextLiked));
+    } catch {}
+
+    setPosts(prev => {
+      const updated = prev.map(p => {
         if (p.id === postId) {
+          const nextLikedState = !p.likedByCurrentUser;
           return {
             ...p,
-            likesCount: p.likedByCurrentUser ? p.likesCount - 1 : p.likesCount + 1,
-            likedByCurrentUser: !p.likedByCurrentUser,
+            likesCount: Math.max(0, p.likesCount + (nextLikedState ? 1 : -1)),
+            likedByCurrentUser: nextLikedState,
           };
         }
         return p;
-      })
-    );
+      });
+      try {
+        localStorage.setItem('vases_community_posts', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    fetch(`/api/posts/${postId}/like`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta }),
+    }).catch(() => {});
   };
 
-  const handleUpdateProfile = (updated: Partial<UserProfile>) => {
+  const handleAddComment = (
+    postId: string,
+    comment: {
+      id: string;
+      authorName: string;
+      authorPhoto: string;
+      content: string;
+      createdAt: string;
+    }
+  ) => {
+    setPosts(prev => {
+      const updated = prev.map(p =>
+        p.id === postId ? { ...p, comments: [...(p.comments || []), comment] } : p
+      );
+      try {
+        localStorage.setItem('vases_community_posts', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    fetch(`/api/posts/${postId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(comment),
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
+  };
+
+  const handleUpdateProfile = (
+    updated: Partial<UserProfile>,
+    options?: { publishToFeed?: boolean; publishMessage?: string }
+  ) => {
     if (!currentUser) return;
-    const updatedUser = { ...currentUser, ...updated };
+    const updatedUser: UserProfile = { ...currentUser, ...updated };
     setCurrentUser(updatedUser);
-    setMembers(prev => prev.map(m => (m.id === currentUser.id ? updatedUser : m)));
+    try {
+      localStorage.setItem('vases_current_user', JSON.stringify(updatedUser));
+    } catch {}
+    setMembers(mPrev => mPrev.map(m => (m.id === currentUser.id ? updatedUser : m)));
+
+    // Persist updated member profile (including new photoUrl) to server
+    fetch('/api/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedUser),
+    })
+      .then(() => syncAllCommunityData())
+      .catch(() => {});
+
+    // Propagate updated photo/name to tribeMembers, gateMembers, and departments
+    if (updated.photoUrl || updated.firstName || updated.lastName) {
+      setTribeMembers(tPrev => {
+        const next = tPrev.map(tm =>
+          tm.userId === currentUser.id || tm.id === `tm-${currentUser.id}`
+            ? {
+                ...tm,
+                photoUrl: updatedUser.photoUrl,
+                prenom: updatedUser.firstName,
+                nom: updatedUser.lastName,
+              }
+            : tm
+        );
+        try {
+          localStorage.setItem('vases_tribe_members', JSON.stringify(next));
+        } catch {}
+        next
+          .filter(tm => tm.userId === currentUser.id || tm.id === `tm-${currentUser.id}`)
+          .forEach(tm => {
+            fetch('/api/tribes/members', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(tm),
+            }).catch(() => {});
+          });
+        return next;
+      });
+
+      setGateMembers(gPrev => {
+        const next = gPrev.map(gm =>
+          gm.userId === currentUser.id
+            ? {
+                ...gm,
+                memberPhoto: updatedUser.photoUrl,
+                memberName: `${updatedUser.firstName} ${updatedUser.lastName}`,
+              }
+            : gm
+        );
+        next
+          .filter(gm => gm.userId === currentUser.id)
+          .forEach(gm => {
+            fetch('/api/gates/members', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(gm),
+            }).catch(() => {});
+          });
+        return next;
+      });
+
+      setDepartments(dPrev => {
+        const next = dPrev.map(d => {
+          const list = d.membersList || [];
+          const hasMatch = list.some(m => m.memberId === currentUser.id);
+          if (!hasMatch) return d;
+          const newList = list.map(m => {
+            if (m.memberId !== currentUser.id) return m;
+            const updatedDm = {
+              ...m,
+              photoUrl: updatedUser.photoUrl,
+              prenom: updatedUser.firstName,
+              nom: updatedUser.lastName,
+            };
+            fetch(`/api/departments/${d.id}/members`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updatedDm),
+            }).catch(() => {});
+            return updatedDm;
+          });
+          return { ...d, membersList: newList };
+        });
+        try {
+          localStorage.setItem('vases_departments', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    }
+
+    if (options?.publishToFeed) {
+      handlePublishProfilePost(updatedUser, options.publishMessage);
+    }
   };
 
   const handleToggleVerifyMember = (id: string) => {
     setMembers(prev =>
       prev.map(m => (m.id === id ? { ...m, role: m.role === 'ADMIN' ? 'MEMBRE' : 'ADMIN' } : m))
     );
-  };
-
-  const handleDeleteProduct = (id: string) => {
-    setProducts(prev => prev.filter(p => p.id !== id));
   };
 
   const handleClearNotifications = () => {
@@ -773,10 +1051,13 @@ export default function App() {
     const selected = members.find(m => m.id === memberId);
     if (selected) {
       setCurrentUser(selected);
+      try {
+        localStorage.setItem('vases_current_user', JSON.stringify(selected));
+      } catch {}
     }
   };
 
-  const handleSaveGateProfile = (profile: GateMemberProfile) => {
+  const handleSaveGateProfile = (profile: GateMemberProfile, skipCurrentUserSync = false) => {
     // 1. Update gateMembers list
     setGateMembers(prev => {
       const existsIndex = prev.findIndex(
@@ -790,29 +1071,34 @@ export default function App() {
       return [profile, ...prev];
     });
 
-    // 2. Sync to currentUser & members directory
-    if (currentUser) {
-      const currentGates = currentUser.influenceGates || [];
-      const updatedGates = currentGates.includes(profile.gateId)
-        ? currentGates
-        : [...currentGates, profile.gateId];
-      const updatedGateProfiles = {
-        ...(currentUser.gateProfiles || {}),
-        [profile.gateId]: profile,
-      };
+    // 2. Sync to currentUser & members directory without stale closure
+    if (!skipCurrentUserSync) {
+      setCurrentUser(prev => {
+        if (!prev) return null;
+        const currentGates = prev.influenceGates || [];
+        const updatedGates = currentGates.includes(profile.gateId)
+          ? currentGates
+          : [...currentGates, profile.gateId];
+        const updatedGateProfiles = {
+          ...(prev.gateProfiles || {}),
+          [profile.gateId]: profile,
+        };
 
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        influenceGates: updatedGates,
-        gateProfiles: updatedGateProfiles,
-      };
-
-      setCurrentUser(updatedUser);
-      setMembers(prev => prev.map(m => (m.id === currentUser.id ? updatedUser : m)));
+        const updatedUser: UserProfile = {
+          ...prev,
+          influenceGates: updatedGates,
+          gateProfiles: updatedGateProfiles,
+        };
+        try {
+          localStorage.setItem('vases_current_user', JSON.stringify(updatedUser));
+        } catch {}
+        setMembers(mPrev => mPrev.map(m => (m.id === prev.id ? updatedUser : m)));
+        return updatedUser;
+      });
     }
   };
 
-  const handleSaveTribeMember = (member: TribeMember, isLeader: boolean) => {
+  const handleSaveTribeMember = (member: TribeMember, isLeader: boolean, skipCurrentUserSync = false) => {
     // 1. Update tribeMembers list
     setTribeMembers(prev => {
       const existsIndex = prev.findIndex(
@@ -854,15 +1140,21 @@ export default function App() {
       );
     }
 
-    // 3. Update current user
-    if (currentUser) {
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        tribeId: member.tribeId,
-        tribeRole: member.roleInTribe,
-      };
-      setCurrentUser(updatedUser);
-      setMembers(prev => prev.map(m => (m.id === currentUser.id ? updatedUser : m)));
+    // 3. Update current user safely without stale closure
+    if (!skipCurrentUserSync) {
+      setCurrentUser(prev => {
+        if (!prev) return null;
+        const updatedUser: UserProfile = {
+          ...prev,
+          tribeId: member.tribeId,
+          tribeRole: member.roleInTribe,
+        };
+        try {
+          localStorage.setItem('vases_current_user', JSON.stringify(updatedUser));
+        } catch {}
+        setMembers(mPrev => mPrev.map(m => (m.id === prev.id ? updatedUser : m)));
+        return updatedUser;
+      });
     }
 
     // 4. Asynchronously persist to server
@@ -920,10 +1212,7 @@ export default function App() {
       familleHonneurId?: string;
     }
   ) => {
-    // 1. Établir la session membre
-    handleUserLoginSuccess(user);
-
-    // 2. Rattachement automatique à la Tribu choisie
+    // 1. Rattachement automatique à la Tribu choisie
     const newTribeMember: TribeMember = {
       id: 'tm-' + user.id,
       tribeId: affiliation.tribeId,
@@ -936,15 +1225,14 @@ export default function App() {
       registeredAt: new Date().toISOString().split('T')[0],
       userId: user.id,
     };
-    handleSaveTribeMember(newTribeMember, false);
+    handleSaveTribeMember(newTribeMember, false, true);
 
-    // 3. Rattachement automatique aux 2 à 3 Départements choisis
+    // 2. Rattachement automatique aux Départements choisis
     const targetDeptIds = affiliation.departmentIds && affiliation.departmentIds.length > 0
       ? affiliation.departmentIds
       : [affiliation.departmentId];
 
     targetDeptIds.forEach((deptId, idx) => {
-      const dept = departments.find(d => d.id === deptId);
       const newDeptMember: DepartmentMember = {
         id: 'dep-m-' + user.id + '-' + deptId,
         departmentId: deptId,
@@ -961,8 +1249,13 @@ export default function App() {
       handleAddMemberToDepartment(deptId, newDeptMember);
     });
 
-    // 4. Rattachement automatique à la Porte d'Influence correspondante
+    // 3. Rattachement automatique à la Porte d'Influence correspondante
     const gate = INFLUENCE_GATES.find(g => g.id === affiliation.detectedGateId);
+    let enrichedUser: UserProfile = {
+      ...user,
+      tribeId: affiliation.tribeId,
+      tribeRole: 'MEMBRE',
+    };
     if (gate) {
       const newGateProfile: GateMemberProfile = {
         id: 'gp-' + user.id,
@@ -984,8 +1277,19 @@ export default function App() {
         emailContact: user.email,
         registeredAt: new Date().toISOString().split('T')[0],
       };
-      handleSaveGateProfile(newGateProfile);
+      handleSaveGateProfile(newGateProfile, true);
+      enrichedUser = {
+        ...enrichedUser,
+        influenceGates: Array.from(new Set([...(user.influenceGates || []), affiliation.detectedGateId])),
+        gateProfiles: {
+          ...(user.gateProfiles || {}),
+          [affiliation.detectedGateId]: newGateProfile,
+        },
+      };
     }
+
+    // 4. Établir la session membre avec le profil complet (sans écrasement par closure)
+    handleUserLoginSuccess(enrichedUser);
 
     // 5. Rattachement automatique à la Famille d'Honneur (cellule de proximité)
     if (affiliation.familleHonneurId) {
@@ -1004,6 +1308,11 @@ export default function App() {
         statut: 'PARTICIPANT_ACTIF',
       };
       handleSaveFamilleInscription(newInscription);
+    }
+
+    // 6. Publier automatiquement sur le fil social si le nouveau membre a ajouté sa photo
+    if (enrichedUser.photoUrl && enrichedUser.photoUrl.startsWith('data:image')) {
+      handlePublishProfilePost(enrichedUser);
     }
 
     // Déclencher une resynchronisation immédiate auprès du serveur
@@ -1069,7 +1378,11 @@ export default function App() {
                 p.prenom.toLowerCase().trim() === newPresence.prenom.toLowerCase().trim()))
           )
       );
-      return [newPresence, ...filtered];
+      const next = [newPresence, ...filtered];
+      try {
+        localStorage.setItem('vases_cultes_presences', JSON.stringify(next));
+      } catch {}
+      return next;
     });
 
     try {
@@ -1083,20 +1396,32 @@ export default function App() {
         setTribeMembers(prev => {
           const exists = prev.some(m => m.id === data.newMember.id);
           if (exists) return prev;
-          return [data.newMember, ...prev];
+          const next = [data.newMember, ...prev];
+          try {
+            localStorage.setItem('vases_tribe_members', JSON.stringify(next));
+          } catch {}
+          return next;
         });
       }
+      syncAllCommunityData();
     } catch {
       // Handled via local optimistic state
     }
   };
 
   const handleDeleteCultePresence = async (id: string) => {
-    setCultesPresences(prev => prev.filter(p => p.id !== id));
+    setCultesPresences(prev => {
+      const next = prev.filter(p => p.id !== id);
+      try {
+        localStorage.setItem('vases_cultes_presences', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     try {
       await fetch(`/api/pastor/cultes-presences/${id}`, {
         method: 'DELETE',
       });
+      syncAllCommunityData();
     } catch {}
   };
 
@@ -1194,7 +1519,7 @@ export default function App() {
               <HomeView
                 onSelectTab={handleNavigateTab}
                 onOpenAssistantWithPrompt={handleOpenAssistant}
-                onSelectMember={() => handleNavigateTab('membres')}
+                onSelectMember={(member) => setSelectedMemberPreview(member)}
                 onSelectProduct={() => handleNavigateTab('market')}
                 onSelectGate={(gateId) => {
                   setSelectedGateIdForView(gateId as InfluenceGateId);
@@ -1214,6 +1539,9 @@ export default function App() {
                 onOpenInvite={() => setIsInviteModalOpen(true)}
                 onOpenCreateAd={() => setIsCreateAdModalOpen(true)}
                 onOpenProfessionalProfile={() => setIsProfessionalProfileModalOpen(true)}
+                onLikePost={handleLikePost}
+                onAddComment={handleAddComment}
+                onOpenAuth={() => setIsAuthModalOpen(true)}
               />
             )}
 
@@ -1229,6 +1557,9 @@ export default function App() {
                   presences={cultesPresences}
                   tribes={tribes}
                   tribeMembers={tribeMembers}
+                  allMembers={members}
+                  departments={departments}
+                  familleInscriptions={familleInscriptions}
                   initialRapportFormId={targetRapportFormId}
                   initialPastorTab={activeDelegation?.portionsPastoralesAutorisees?.[0] || 'inbox'}
                   onOpenInvite={() => setIsInviteModalOpen(true)}
@@ -1281,6 +1612,7 @@ export default function App() {
           <CultePresenceConfirmationView
             tribes={tribes}
             tribeMembers={tribeMembers}
+            allMembers={members}
             currentUser={currentUser}
             initialDate={presenceParamDate}
             initialCulte={presenceParamCulte}
@@ -1299,6 +1631,7 @@ export default function App() {
             rapportTemplates={rapportTemplates}
             onSaveFamille={handleSaveFamille}
             onSaveInscription={handleSaveFamilleInscription}
+            onAddPresence={handleAddCultePresence}
             onSubmitReport={handleAddRapport}
             onBackToHome={() => handleNavigateTab('accueil')}
             onOpenAuth={() => setIsAuthModalOpen(true)}
@@ -1389,10 +1722,14 @@ export default function App() {
         {activeTab === 'feed' && (
           <CommunityFeedView
             posts={posts}
+            members={members}
             currentUser={currentUser}
             onAddPost={handleAddPost}
             onLikePost={handleLikePost}
+            onAddComment={handleAddComment}
+            onSelectMember={(member) => setSelectedMemberPreview(member)}
             onOpenAuth={() => setIsAuthModalOpen(true)}
+            onOpenProfessionalProfile={() => setIsProfessionalProfileModalOpen(true)}
             onOpenAssistantWithPrompt={handleOpenAssistant}
             onBackToHome={() => handleNavigateTab('accueil')}
           />
@@ -1407,6 +1744,7 @@ export default function App() {
             rapportTemplates={rapportTemplates}
             onAddDepartment={handleAddDepartment}
             onAddMemberToDepartment={handleAddMemberToDepartment}
+            onAddPresence={handleAddCultePresence}
             onSubmitReport={handleAddRapport}
             onOpenAssistantWithPrompt={handleOpenAssistant}
             onBackToHome={() => handleNavigateTab('accueil')}
@@ -1425,6 +1763,7 @@ export default function App() {
             currentUser={currentUser}
             products={products}
             onUpdateProfile={handleUpdateProfile}
+            onPublishProfile={handlePublishProfilePost}
             onOpenAuth={() => setIsAuthModalOpen(true)}
             onLogout={handleUserLogout}
             onSelectTab={handleNavigateTab}
@@ -1458,6 +1797,7 @@ export default function App() {
         onSelectTab={handleNavigateTab}
         onOpenAssistant={() => handleOpenAssistant()}
         activeDelegation={activeDelegation}
+        currentUser={currentUser}
       />
 
       {/* PWA Offline & Installation Banner */}
@@ -1535,13 +1875,122 @@ export default function App() {
       />
 
       {/* Professional Profile Definition Modal */}
-      {currentUser && (
-        <ProfessionalProfileModal
-          isOpen={isProfessionalProfileModalOpen}
-          onClose={() => setIsProfessionalProfileModalOpen(false)}
-          currentUser={currentUser}
-          onSaveProfile={handleUpdateProfile}
-        />
+      <ProfessionalProfileModal
+        isOpen={isProfessionalProfileModalOpen}
+        onClose={() => setIsProfessionalProfileModalOpen(false)}
+        currentUser={currentUser}
+        onUpdateProfile={handleUpdateProfile}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+      />
+
+      {/* Member Public Profile Preview Modal (when clicking any published member card) */}
+      {selectedMemberPreview && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-100 text-slate-800 space-y-5 animate-in fade-in zoom-in-95">
+            <div className="flex justify-between items-start gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <img
+                  src={selectedMemberPreview.photoUrl}
+                  alt={`${selectedMemberPreview.firstName} ${selectedMemberPreview.lastName}`}
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-2xl object-cover border-2 border-[#C59A27] shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-lg font-black text-[#0A3D36] truncate">
+                      {selectedMemberPreview.firstName} {selectedMemberPreview.lastName}
+                    </h2>
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  </div>
+                  <p className="text-xs font-semibold text-slate-700">
+                    {selectedMemberPreview.profession}
+                  </p>
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                    <MapPin className="w-3 h-3 text-[#C59A27]" />
+                    <span>
+                      {selectedMemberPreview.departmentName} • {selectedMemberPreview.city}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedMemberPreview(null)}
+                className="text-slate-400 hover:text-slate-600 p-2 rounded-full bg-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {selectedMemberPreview.bio && (
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  Présentation
+                </h4>
+                <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl">
+                  {selectedMemberPreview.bio}
+                </p>
+              </div>
+            )}
+
+            {selectedMemberPreview.skills && selectedMemberPreview.skills.length > 0 && (
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Compétences
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedMemberPreview.skills.map((s, idx) => (
+                    <span
+                      key={idx}
+                      className="px-2.5 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-[#0A3D36] border border-emerald-200"
+                    >
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedMemberPreview(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Fermer
+              </button>
+
+              {selectedMemberPreview.phonePublic &&
+                (selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone) && (
+                  <>
+                    <a
+                      href={`tel:${selectedMemberPreview.phone || selectedMemberPreview.whatsappNumber}`}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Appeler</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone;
+                        const cleanPhone = raw.replace(/[^0-9]/g, '');
+                        const msg = encodeURIComponent(
+                          `Bonjour ${selectedMemberPreview.firstName}, j'ai découvert votre profil sur Vases Connect.`
+                        );
+                        window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+                      }}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp</span>
+                    </button>
+                  </>
+                )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modale d'accueil officielle & immédiate sur la Campagne sélectionnée via lien direct */}

@@ -1,100 +1,69 @@
-import React, { useState, useEffect } from 'react';
-import { Download, Share, X, Smartphone, CheckCircle2 } from 'lucide-react';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
+import React, { useState } from 'react';
+import { Download, Share, X, CheckCircle2 } from 'lucide-react';
+import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
 
 export const PWAInstallPrompt: React.FC = () => {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isIOS, setIsIOS] = useState(false);
+  const { isInstallable, isInstalled, isIOS, isInstalling, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
   const [showIOSModal, setShowIOSModal] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
-  useEffect(() => {
-    // Check if running in standalone mode
-    if (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone) {
-      setIsInstalled(true);
-      return;
-    }
-
-    // Detect iOS
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIosDevice);
-
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-    };
-  }, []);
-
   const handleInstallClick = async () => {
-    if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choiceResult = await deferredPrompt.userChoice;
-      if (choiceResult.outcome === 'accepted') {
-        setIsInstalled(true);
-      }
-      setDeferredPrompt(null);
+    if (isInstallable) {
+      await install();
     } else if (isIOS) {
       setShowIOSModal(true);
     }
   };
 
-  if (isInstalled || dismissed) {
-    return null;
-  }
-
-  // Show if either deferred prompt is available OR user is on mobile/iOS
-  if (!deferredPrompt && !isIOS) {
-    return null;
-  }
-
   return (
     <>
-      <div className="bg-gradient-to-r from-[#0A3D36] via-[#0D4B42] to-[#145E54] text-white px-3.5 py-2.5 text-xs flex items-center justify-between shadow-md border-b border-[#C59A27]/40">
-        <div className="flex items-center gap-2.5 overflow-hidden">
-          <img
-            src="/pwa-192x192.png"
-            alt="Logo Vases Connect"
-            className="w-8 h-8 rounded-xl object-cover shadow-sm border border-[#C59A27]/50 shrink-0"
-          />
-          <div className="truncate">
-            <p className="font-black text-amber-200 text-xs truncate">
-              Installer l'application Vases Connect
-            </p>
-            <p className="text-[11px] text-white/85 truncate">
-              Ajoutez l'icône officielle sur votre écran d'accueil
-            </p>
+      {!isOnline && (
+        <div className="fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
+          <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+          Mode hors ligne — Données en cache utilisées.
+        </div>
+      )}
+
+      {!isInstalled && !dismissed && (isInstallable || isIOS) && (
+        <div className="bg-gradient-to-r from-[#0A3D36] via-[#0D4B42] to-[#145E54] text-white px-3.5 py-2.5 text-xs flex items-center justify-between shadow-md border-b border-[#C59A27]/40">
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            <img
+              src="/pwa-192x192.png"
+              alt="Logo Vases Connect"
+              className="w-8 h-8 rounded-xl object-cover shadow-sm border border-[#C59A27]/50 shrink-0"
+            />
+            <div className="truncate">
+              <p className="font-black text-amber-200 text-xs truncate">
+                Installer l'application Vases Connect
+              </p>
+              <p className="text-[11px] text-white/85 truncate">
+                Ajoutez l'icône officielle sur votre écran d'accueil
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isInstalling}
+              onClick={handleInstallClick}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-[#C59A27] to-[#E5B22F] hover:from-[#d4a92c] hover:to-[#f0c246] text-[#062722] font-black px-3 py-1.5 rounded-xl text-xs shadow-md transition-all hover:scale-103 active:scale-95 cursor-pointer disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isInstalling ? 'Installation...' : "Installer l'App"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissed(true)}
+              className="text-white/70 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={handleInstallClick}
-            className="flex items-center gap-1.5 bg-gradient-to-r from-[#C59A27] to-[#E5B22F] hover:from-[#d4a92c] hover:to-[#f0c246] text-[#062722] font-black px-3 py-1.5 rounded-xl text-xs shadow-md transition-all hover:scale-103 active:scale-95"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Ajouter à l'écran</span>
-          </button>
-          <button
-            onClick={() => setDismissed(true)}
-            className="text-white/70 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
-            aria-label="Fermer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* iOS Modal Guide */}
       {showIOSModal && (

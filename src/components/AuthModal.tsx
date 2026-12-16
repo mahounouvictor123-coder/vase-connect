@@ -55,6 +55,7 @@ import {
   LeadershipCategory,
 } from '../data/leadershipData';
 import { updateGateResponsible } from '../data/gateLeadershipData';
+import { PhotoUploader } from './common/PhotoUploader';
 
 export interface RegisterAffiliationData {
   tribeId: TribeId;
@@ -141,6 +142,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   ]);
   const [regQuartier, setRegQuartier] = useState('Fidjrossè Plage / Akogbato');
   const [customQuartier, setCustomQuartier] = useState('');
+  const [regPhotoUrl, setRegPhotoUrl] = useState('');
   const [isSubmittingReg, setIsSubmittingReg] = useState(false);
 
   // Toggle département : autorise entre 2 et 3 départements
@@ -260,6 +262,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           lastName: regLastName.trim().toUpperCase(),
           phone: regPhone.trim(),
           email: regEmail.trim() || PASTOR_USER_PROFILE.email,
+          photoUrl: regPhotoUrl.trim() || PASTOR_USER_PROFILE.photoUrl,
           role: 'PASTEUR',
         };
 
@@ -329,12 +332,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setTimeout(() => {
         const leaderFullName = `${regFirstName.trim()} ${regLastName.trim().toUpperCase()}`;
 
+        const leaderPhoto =
+          regPhotoUrl.trim() ||
+          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80';
+
         // Claim the space
         claimLeadershipSpace(targetAccount.id, {
           holderName: leaderFullName,
           phone: regPhone.trim(),
           email: regEmail.trim(),
-          photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
+          photoUrl: leaderPhoto,
         });
 
         // If gate responsible, sync gateLeadershipData
@@ -366,8 +373,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           proInfoPublic: true,
           firstName: regFirstName.trim().charAt(0).toUpperCase() + regFirstName.trim().slice(1),
           lastName: regLastName.trim().toUpperCase(),
-          photoUrl:
-            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
+          photoUrl: leaderPhoto,
           profession: regProfession.trim() || targetAccount.title,
           bio: `Responsable nommé(e) : ${targetAccount.title} pour « ${targetAccount.targetName} ».`,
           city: 'Cotonou',
@@ -440,6 +446,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const primaryDeptName = chosenDeptNames[0] || 'Département';
       const primaryDeptId = regDepartmentIds[0] || 'communication';
 
+      const memberPhoto =
+        regPhotoUrl.trim() ||
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80';
+
       const newUser: UserProfile = {
         id: generatedId,
         phone: regPhone.trim(),
@@ -449,8 +459,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         proInfoPublic: true,
         firstName: regFirstName.trim().charAt(0).toUpperCase() + regFirstName.trim().slice(1),
         lastName: regLastName.trim().toUpperCase(),
-        photoUrl:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+        photoUrl: memberPhoto,
         profession: regProfession.trim(),
         bio: `Membre inscrit sur Vases Connect. Profession : ${regProfession.trim()} • Quartier : ${finalQuartier}.`,
         city: 'Cotonou',
@@ -475,8 +484,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             gateId: effectiveGateId,
             memberName: `${regFirstName.trim()} ${regLastName.trim().toUpperCase()}`,
             memberProfession: regProfession.trim(),
-            memberPhoto:
-              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+            memberPhoto: memberPhoto,
             memberPhone: regPhone.trim(),
             memberCity: 'Cotonou',
             memberCountry: 'Bénin',
@@ -1267,6 +1275,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       />
                     </div>
 
+                    <PhotoUploader
+                      photoUrl={regPhotoUrl}
+                      onChange={setRegPhotoUrl}
+                      label="Photo de profil (optionnelle)"
+                      compact
+                    />
+
                     <button
                       type="submit"
                       disabled={isSubmittingReg}
@@ -1376,6 +1391,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    <PhotoUploader
+                      photoUrl={regPhotoUrl}
+                      onChange={setRegPhotoUrl}
+                      label="Votre photo de profil (optionnelle)"
+                      compact
+                    />
 
                     {/* 3. TRIBU SPIRITUELLE (TRIBUT) */}
                     <div className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200 space-y-1.5">
