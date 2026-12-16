@@ -157,6 +157,16 @@ export const TribesView: React.FC<TribesViewProps> = ({
   // Suivi des Présences au Culte dans la Tribu
   const allSundays = useMemo(() => getAllSundayDates(presences), [presences]);
   const [selectedSunday, setSelectedSunday] = useState<string>(() => allSundays[0] || KNOWN_SUNDAYS[0]);
+  const latestSundayRef = React.useRef<string>(allSundays[0] || KNOWN_SUNDAYS[0]);
+  React.useEffect(() => {
+    const newLatest = allSundays[0];
+    if (newLatest && newLatest !== latestSundayRef.current) {
+      if (selectedSunday === latestSundayRef.current || !allSundays.includes(selectedSunday)) {
+        setSelectedSunday(newLatest);
+      }
+      latestSundayRef.current = newLatest;
+    }
+  }, [allSundays, selectedSunday]);
   const [selectedCulteFilter, setSelectedCulteFilter] = useState<'TOUS' | CulteServiceType>('TOUS');
   const [presenceSubTab, setPresenceSubTab] = useState<'all' | 'absents' | 'chronic' | 'presents'>('all');
   const [isCopiedAbsents, setIsCopiedAbsents] = useState(false);

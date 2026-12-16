@@ -79,6 +79,7 @@ interface InviteWelcomeModalProps {
 
 export type ResponsableCategory =
   | 'ALL'
+  | 'ASSISTANT_PASTEUR'
   | 'DEPARTEMENT'
   | 'TRIBU'
   | 'FAMILLE'
@@ -112,6 +113,7 @@ export interface ResponsableDirectoryItem {
   gradient: string;
   icon: any;
   associatedDeptId?: string;
+  supervisedDeptIds?: string[];
   associatedTribeId?: TribeId;
   associatedQuartier?: string;
 }
@@ -191,6 +193,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
   const [respPhone, setRespPhone] = useState('');
   const [respCodeAcces, setRespCodeAcces] = useState('');
   const [respPhotoUrl, setRespPhotoUrl] = useState('');
+  const [apSupervisedDeptIds, setApSupervisedDeptIds] = useState<string[]>([]);
 
   // Synchronisation avec initialDelegation si injecté depuis l'URL
   useEffect(() => {
@@ -214,9 +217,119 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
     }
   }, [initialDelegation]);
 
-  // CONSTRUCTION DU DIRECTOIRE COMPLET DES DIVERS RESPONSABLES (60+ RESPONSABILITÉS)
+  // CONSTRUCTION DU DIRECTOIRE COMPLET DES DIVERS RESPONSABLES (AP + DÉPARTEMENTS + TRIBUS + FAMILLES...)
   const allResponsables = useMemo<ResponsableDirectoryItem[]>(() => {
     const list: ResponsableDirectoryItem[] = [];
+
+    // 0. Assistants Pasteurs (AP) — Coiffent les Responsables de Départements
+    const matchDeptsByKeywords = (keywords: string[]) =>
+      departments
+        .filter((d) =>
+          keywords.some(
+            (kw) =>
+              d.id.toLowerCase().includes(kw) ||
+              d.name.toLowerCase().includes(kw)
+          )
+        )
+        .map((d) => d.id);
+
+    list.push(
+      {
+        id: 'resp-ap-louange-medias',
+        type: 'ASSISTANT_PASTEUR',
+        category: 'ASSISTANT_PASTEUR',
+        categoryBadge: 'Assistant Pasteur (AP)',
+        title: 'Assistant Pasteur (AP) — Pôle Louange, Médias & Arts',
+        roleName: 'Assistant Pasteur (AP) • Supervision Louange & Médias',
+        holderName: 'Assistant Pasteur Pôle Louange & Médias',
+        phone: '+229 97 11 66 01',
+        email: 'ap.louange@vasesconnect.org',
+        description:
+          'Coiffe les responsables des départements Chorale, Louange, Communication, Digital & Régie audiovisuelle.',
+        defaultOnglets: ['departements', 'presence_culte', 'pastor', 'accueil'],
+        defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+        prefixCode: 'VC-AP',
+        gradient: 'from-indigo-700 via-[#0A3D36] to-slate-900',
+        icon: Shield,
+        supervisedDeptIds: matchDeptsByKeywords(['chantre', 'louange', 'chorale', 'com', 'digital', 'media', 'art']),
+      },
+      {
+        id: 'resp-ap-intercession-accueil',
+        type: 'ASSISTANT_PASTEUR',
+        category: 'ASSISTANT_PASTEUR',
+        categoryBadge: 'Assistant Pasteur (AP)',
+        title: 'Assistant Pasteur (AP) — Pôle Intercession, Accueil & Protocole',
+        roleName: 'Assistant Pasteur (AP) • Supervision Intercession & Accueil',
+        holderName: 'Assistant Pasteur Pôle Intercession & Protocole',
+        phone: '+229 97 11 66 02',
+        email: 'ap.intercession@vasesconnect.org',
+        description:
+          'Coiffe les responsables des départements Intercession, Prière, Accueil, Protocole, Ordre & Service du Sanctuaire.',
+        defaultOnglets: ['departements', 'presence_culte', 'pastor', 'accueil'],
+        defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+        prefixCode: 'VC-AP',
+        gradient: 'from-indigo-700 via-[#0A3D36] to-slate-900',
+        icon: Shield,
+        supervisedDeptIds: matchDeptsByKeywords(['intercess', 'priere', 'accueil', 'protocol', 'ordre', 'secur']),
+      },
+      {
+        id: 'resp-ap-jeunesse-education',
+        type: 'ASSISTANT_PASTEUR',
+        category: 'ASSISTANT_PASTEUR',
+        categoryBadge: 'Assistant Pasteur (AP)',
+        title: 'Assistant Pasteur (AP) — Pôle Jeunesse, Éducation & Familles',
+        roleName: 'Assistant Pasteur (AP) • Supervision Jeunesse & Éducation',
+        holderName: 'Assistant Pasteur Pôle Jeunesse & Éducation',
+        phone: '+229 97 11 66 03',
+        email: 'ap.jeunesse@vasesconnect.org',
+        description:
+          'Coiffe les responsables des départements Jeunesse, Bloom/Enfants, Académie, Couples & Formation Biblique.',
+        defaultOnglets: ['departements', 'presence_culte', 'pastor', 'accueil'],
+        defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+        prefixCode: 'VC-AP',
+        gradient: 'from-indigo-700 via-[#0A3D36] to-slate-900',
+        icon: Shield,
+        supervisedDeptIds: matchDeptsByKeywords(['jeunesse', 'enfant', 'bloom', 'academie', 'ecole', 'couple', 'femme', 'homme']),
+      },
+      {
+        id: 'resp-ap-evangelisation-social',
+        type: 'ASSISTANT_PASTEUR',
+        category: 'ASSISTANT_PASTEUR',
+        categoryBadge: 'Assistant Pasteur (AP)',
+        title: 'Assistant Pasteur (AP) — Pôle Évangélisation, Missions & Social',
+        roleName: 'Assistant Pasteur (AP) • Supervision Évangélisation & Social',
+        holderName: 'Assistant Pasteur Pôle Évangélisation & Social',
+        phone: '+229 97 11 66 04',
+        email: 'ap.missions@vasesconnect.org',
+        description:
+          'Coiffe les responsables des départements Évangélisation, Missions, Cœur d’Honneur, Diaconie & Projets.',
+        defaultOnglets: ['departements', 'presence_culte', 'pastor', 'accueil'],
+        defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+        prefixCode: 'VC-AP',
+        gradient: 'from-indigo-700 via-[#0A3D36] to-slate-900',
+        icon: Shield,
+        supervisedDeptIds: matchDeptsByKeywords(['evang', 'mission', 'coeur', 'social', 'diacon', 'projet']),
+      },
+      {
+        id: 'resp-ap-coordinateur',
+        type: 'ASSISTANT_PASTEUR',
+        category: 'ASSISTANT_PASTEUR',
+        categoryBadge: 'Assistant Pasteur (AP)',
+        title: 'Assistant Pasteur (AP) — Coordination Générale des Départements',
+        roleName: 'Assistant Pasteur (AP) • Directoire Général des Départements',
+        holderName: 'Assistant Pasteur Coordinateur',
+        phone: '+229 97 00 66 66',
+        email: 'ap.coordination@vasesconnect.org',
+        description:
+          'Coiffe et coordonne l’ensemble des Responsables de Départements auprès du Pasteur Samuel YOMO.',
+        defaultOnglets: ['departements', 'presence_culte', 'pastor', 'accueil'],
+        defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+        prefixCode: 'VC-AP',
+        gradient: 'from-indigo-800 via-[#0A3D36] to-amber-900',
+        icon: Crown,
+        supervisedDeptIds: departments.slice(0, 6).map((d) => d.id),
+      }
+    );
 
     // A. Responsable du Pointage des Présences au Culte
     list.push({
@@ -417,6 +530,13 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
     }
 
     setRespPhone(item.phone);
+    if (item.category === 'ASSISTANT_PASTEUR') {
+      setApSupervisedDeptIds(
+        item.supervisedDeptIds && item.supervisedDeptIds.length > 0
+          ? item.supervisedDeptIds
+          : departments.slice(0, 3).map((d) => d.id)
+      );
+    }
     if (!respCodeAcces || respCodeAcces.startsWith('VC-')) {
       setRespCodeAcces(generateRandomAccessCode(item.prefixCode));
     }
@@ -634,8 +754,17 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
       const code =
         respCodeAcces.trim() || generateRandomAccessCode(activeRespItem.prefixCode);
 
-      // Entité associée
-      const finalEntite = activeRespItem.title;
+      const isAP = activeRespItem.category === 'ASSISTANT_PASTEUR';
+      const supervisedDeptNames = isAP
+        ? departments
+            .filter((d) => apSupervisedDeptIds.includes(d.id))
+            .map((d) => d.name)
+        : [];
+      const finalEntite = isAP
+        ? supervisedDeptNames.length > 0
+          ? `${activeRespItem.title} (${supervisedDeptNames.length} département(s) coiffé(s))`
+          : activeRespItem.title
+        : activeRespItem.title;
 
       // Création / Activation de la délégation pastorale
       const newDelegation: PastorDelegation = {
@@ -649,7 +778,9 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         entiteAssociee: finalEntite,
         codeAccesCourt: code,
         actif: true,
-        notesPastorales: `Accès Responsable validé via la Fenêtre des Responsables le ${new Date().toLocaleDateString('fr-FR')}.`,
+        notesPastorales: isAP
+          ? `Assistant Pasteur (AP) accrédité — Coiffe les départements : ${supervisedDeptNames.join(', ') || 'Ensemble des départements'}.`
+          : `Accès Responsable validé via la Fenêtre des Responsables le ${new Date().toLocaleDateString('fr-FR')}.`,
         dateCreation: new Date().toISOString(),
       };
 
@@ -692,18 +823,34 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         photoUrl:
           respPhotoUrl.trim() ||
           'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
-        profession: activeRespItem.roleName,
-        bio: `Responsable officiel désigné. Entité : ${finalEntite} • Code d’accès : ${code}.`,
+        profession: isAP ? 'Assistant Pasteur (AP)' : activeRespItem.roleName,
+        bio: isAP
+          ? `Assistant Pasteur (AP) coiffant les responsables de département (${supervisedDeptNames.join(', ') || 'Directoire'}). Code : ${code}.`
+          : `Responsable officiel désigné. Entité : ${finalEntite} • Code d’accès : ${code}.`,
         city: 'Cotonou',
         country: 'Bénin',
-        skills: ['Leadership Pastoral', 'Coordination', 'Gouvernance'],
-        activities: [activeRespItem.roleName, finalEntite],
-        departmentId: activeRespItem.associatedDeptId || 'communication',
-        departmentName: finalEntite,
-        departmentIds: activeRespItem.associatedDeptId
+        skills: isAP
+          ? ['Assistant Pasteur (AP)', 'Supervision des Départements', 'Leadership Pastoral']
+          : ['Leadership Pastoral', 'Coordination', 'Gouvernance'],
+        activities: isAP
+          ? ['Assistant Pasteur (AP)', ...supervisedDeptNames]
+          : [activeRespItem.roleName, finalEntite],
+        departmentId: isAP
+          ? apSupervisedDeptIds[0] || 'communication'
+          : activeRespItem.associatedDeptId || 'communication',
+        departmentName: isAP
+          ? supervisedDeptNames.join(', ') || finalEntite
+          : finalEntite,
+        departmentIds: isAP
+          ? apSupervisedDeptIds
+          : activeRespItem.associatedDeptId
           ? [activeRespItem.associatedDeptId]
           : ['communication'],
-        departmentNames: [finalEntite],
+        departmentNames: isAP
+          ? supervisedDeptNames.length > 0
+            ? supervisedDeptNames
+            : [finalEntite]
+          : [finalEntite],
         availableForOpportunities: true,
         availableForMissions: true,
         status: 'DISPONIBLE',
@@ -712,6 +859,8 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         tribeRole:
           activeRespItem.type === 'RESPONSABLE_TRIBU'
             ? 'PATRIARCHE'
+            : isAP
+            ? 'RESPONSABLE'
             : 'MEMBRE',
         influenceGates: ['gouvernance'],
         gateProfiles: {},
@@ -1004,6 +1153,42 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                 </div>
               </div>
 
+              {/* FENÊTRE DÉDIÉE : ASSISTANT PASTEUR (AP) QUI COIFFE LES RESPONSABLES DE DÉPARTEMENT */}
+              <div className="rounded-2xl bg-gradient-to-r from-indigo-950 via-[#0A3D36] to-slate-900 text-white p-3.5 sm:p-4 border border-indigo-400/40 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-indigo-500/30 border border-indigo-300/50 flex items-center justify-center shrink-0">
+                    <Shield className="w-5 h-5 text-[#E5B22F]" />
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#C59A27]/25 border border-[#C59A27]/50 text-[#F5DE98] text-[9px] font-black uppercase tracking-wider mb-1">
+                      Fenêtre Assistant Pasteur (AP)
+                    </div>
+                    <h4 className="font-black text-xs sm:text-sm text-white">
+                      Vous êtes Assistant Pasteur (AP) ?
+                    </h4>
+                    <p className="text-[11px] text-indigo-100/90 leading-relaxed">
+                      Les Assistants Pasteurs (AP) coiffent et supervisent les Responsables de Département auprès du Pasteur Samuel YOMO.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRespCategory('ASSISTANT_PASTEUR');
+                    const firstAp = allResponsables.find((r) => r.category === 'ASSISTANT_PASTEUR');
+                    if (firstAp) handleSelectResponsable(firstAp);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl font-black text-xs shrink-0 flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                    selectedRespCategory === 'ASSISTANT_PASTEUR'
+                      ? 'bg-[#E5B22F] text-slate-950 ring-2 ring-white/50'
+                      : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Ouvrir la Fenêtre AP</span>
+                </button>
+              </div>
+
               {/* BARRE DE RECHERCHE ET FILTRES DES RESPONSABLES */}
               <div className="space-y-2">
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -1011,7 +1196,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Rechercher un responsable, département ou rôle (ex: Orthia, Bloom, Esther, Espoir, Com...)"
+                      placeholder="Rechercher un AP, responsable, département ou rôle (ex: Assistant Pasteur, AP, Bloom, Com...)"
                       value={respSearchQuery}
                       onChange={(e) => setRespSearchQuery(e.target.value)}
                       className="w-full pl-9 pr-8 py-2 bg-slate-50 focus:bg-white rounded-xl border border-slate-300 focus:border-[#0A3D36] outline-hidden text-xs font-medium"
@@ -1037,8 +1222,9 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
 
                   {[
                     { key: 'ALL', label: `Tous (${allResponsables.length})` },
-                    { key: 'DEPARTEMENT', label: `🏛️ Départements (41)` },
-                    { key: 'TRIBU', label: `👑 12 Tribus (12)` },
+                    { key: 'ASSISTANT_PASTEUR', label: `🎖️ Assistants Pasteurs (AP)` },
+                    { key: 'DEPARTEMENT', label: `🏛️ Départements (${departments.length})` },
+                    { key: 'TRIBU', label: `👑 12 Tribus (${tribes.length})` },
                     { key: 'FAMILLE', label: `🏡 Cellules (Familles)` },
                     { key: 'PRESENCES', label: `📋 Cultes & Pointage` },
                     { key: 'COEUR', label: `💖 Cœur d'Honneur` },
@@ -1222,6 +1408,46 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {activeRespItem.category === 'ASSISTANT_PASTEUR' && (
+                  <div className="p-3 rounded-xl bg-indigo-50/90 border border-indigo-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-indigo-950 text-[11px] flex items-center gap-1.5">
+                        <Briefcase className="w-3.5 h-3.5 text-indigo-700" />
+                        <span>Départements coiffés par cet Assistant Pasteur (AP) ({apSupervisedDeptIds.length}) :</span>
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                      {departments.map((dept) => {
+                        const checked = apSupervisedDeptIds.includes(dept.id);
+                        return (
+                          <label
+                            key={dept.id}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-indigo-100 border-indigo-400 text-indigo-950 font-bold'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setApSupervisedDeptIds((prev) =>
+                                  prev.includes(dept.id)
+                                    ? prev.filter((id) => id !== dept.id)
+                                    : [...prev, dept.id]
+                                )
+                              }
+                              className="accent-indigo-700 rounded"
+                            />
+                            <span className="truncate">{dept.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <PhotoUploader
                   photoUrl={respPhotoUrl}

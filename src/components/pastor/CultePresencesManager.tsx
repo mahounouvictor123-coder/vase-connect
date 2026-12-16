@@ -84,11 +84,16 @@ export const CultePresencesManager: React.FC<CultePresencesManagerProps> = ({
     'ALL' | 'PRESENTS' | 'ABSENTS' | 'CHRONIC'
   >('ALL');
   const [searchMemberQuery, setSearchMemberQuery] = useState('');
+  const latestSundayRef = React.useRef<string>(allSundays[0] || '2026-09-20');
 
-  // Si de nouvelles dates plus récentes arrivent après synchro et l'utilisateur n'a pas changé manuellement
+  // Si un nouveau dimanche plus récent arrive (ex: confirmation ou synchro hors ligne), l'afficher automatiquement
   useEffect(() => {
-    if (allSundays.length > 0 && !allSundays.includes(selectedDate) && selectedDate === '2026-09-20') {
-      setSelectedDate(allSundays[0]);
+    const newLatest = allSundays[0];
+    if (newLatest && newLatest !== latestSundayRef.current) {
+      if (selectedDate === latestSundayRef.current || !allSundays.includes(selectedDate)) {
+        setSelectedDate(newLatest);
+      }
+      latestSundayRef.current = newLatest;
     }
   }, [allSundays, selectedDate]);
 

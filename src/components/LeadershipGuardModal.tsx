@@ -51,6 +51,8 @@ export const LeadershipGuardModal: React.FC<LeadershipGuardModalProps> = ({
     switch (category) {
       case 'PASTEUR':
         return 'Code Pasteur Démo : 7777';
+      case 'ASSISTANT_PASTEUR':
+        return 'Code Démo AP : 6601 à 6604 ou 6666 (Collège AP)';
       case 'CHEF_TRIBU':
         return 'Code Démo Chef de Tribu : 1201 (Ruben), 1204 (Juda) ou 1212';
       case 'BERGER_FAMILLE':
@@ -66,6 +68,8 @@ export const LeadershipGuardModal: React.FC<LeadershipGuardModalProps> = ({
 
   const getIcon = () => {
     switch (category) {
+      case 'ASSISTANT_PASTEUR':
+        return <ShieldCheck className="w-8 h-8 text-[#E5B22F]" />;
       case 'CHEF_TRIBU':
         return <Crown className="w-8 h-8 text-[#E5B22F]" />;
       case 'BERGER_FAMILLE':

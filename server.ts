@@ -423,14 +423,19 @@ app.get('/api/pastor/cultes-presences', (req, res) => {
   res.json(filtered);
 });
 
-app.post('/api/pastor/cultes-presences', (req, res) => {
-  const record: CultePresenceRecord = req.body;
-  if (!record.id) {
-    record.id = 'cp-' + Date.now();
-  }
-  if (!record.confirmeAt) {
-    record.confirmeAt = new Date().toISOString();
-  }
+function upsertCultePresenceRecord(rawRecord: CultePresenceRecord): {
+  presence: CultePresenceRecord;
+  created: boolean;
+  updated: boolean;
+  newMember?: TribeMember;
+} {
+  const record: CultePresenceRecord = {
+    ...rawRecord,
+    id: rawRecord.id || 'cp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    confirmeAt: rawRecord.confirmeAt || new Date().toISOString(),
+    syncStatus: 'synced',
+    syncedAt: new Date().toISOString(),
+  };
 
   const norm = (s?: string) =>
     (s || '')
@@ -461,7 +466,7 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
 
     if (!existingTribeMember) {
       createdTribeMember = {
-        id: 'tm-' + Date.now(),
+        id: 'tm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
         tribeId: record.tribeId,
         nom: record.nom,
         prenom: record.prenom,
@@ -480,6 +485,7 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
 
   // Vérifier si une présence existe déjà pour ce membre et cette date/culte
   const existingIdx = cultesPresences.findIndex((p) => {
+    if (p.id && record.id && p.id === record.id) return true;
     if (p.dateDimanche !== record.dateDimanche || p.culte !== record.culte) return false;
     if (record.memberId && p.memberId && p.memberId === record.memberId) return true;
     const pPhone = cleanPhone(p.telephone);
@@ -494,22 +500,81 @@ app.post('/api/pastor/cultes-presences', (req, res) => {
 
   if (existingIdx !== -1) {
     cultesPresences[existingIdx] = { ...cultesPresences[existingIdx], ...record };
-    saveStore();
-    return res.json({
-      success: true,
+    return {
       presence: cultesPresences[existingIdx],
+      created: false,
       updated: true,
       newMember: createdTribeMember,
-    });
+    };
   }
 
   cultesPresences.unshift(record);
+  return {
+    presence: record,
+    created: true,
+    updated: false,
+    newMember: createdTribeMember,
+  };
+}
+
+app.post('/api/pastor/cultes-presences', (req, res) => {
+  const result = upsertCultePresenceRecord(req.body);
   saveStore();
   res.json({
     success: true,
-    presence: record,
-    created: true,
-    newMember: createdTribeMember,
+    presence: result.presence,
+    created: result.created,
+    updated: result.updated,
+    newMember: result.newMember,
+  });
+});
+
+app.post('/api/pastor/cultes-presences/sync', (req, res) => {
+  const incoming: CultePresenceRecord[] = Array.isArray(req.body?.presences)
+    ? req.body.presences
+    : Array.isArray(req.body)
+    ? req.body
+    : [];
+
+  if (incoming.length === 0) {
+    return res.json({
+      success: true,
+      syncedIds: [],
+      syncedRecords: [],
+      createdMembers: [],
+      cultesPresences,
+    });
+  }
+
+  // Trier par date de confirmation croissante afin que la modification la plus récente l'emporte
+  const sortedIncoming = [...incoming].sort(
+    (a, b) => new Date(a.confirmeAt || 0).getTime() - new Date(b.confirmeAt || 0).getTime()
+  );
+
+  const syncedIds: string[] = [];
+  const syncedRecords: CultePresenceRecord[] = [];
+  const createdMembers: TribeMember[] = [];
+
+  for (const item of sortedIncoming) {
+    if (!item || !item.nom || !item.prenom || !item.dateDimanche) continue;
+    const resItem = upsertCultePresenceRecord(item);
+    if (item.id) syncedIds.push(item.id);
+    if (resItem.presence.id && !syncedIds.includes(resItem.presence.id)) {
+      syncedIds.push(resItem.presence.id);
+    }
+    syncedRecords.push(resItem.presence);
+    if (resItem.newMember) {
+      createdMembers.push(resItem.newMember);
+    }
+  }
+
+  saveStore();
+  res.json({
+    success: true,
+    syncedIds,
+    syncedRecords,
+    createdMembers,
+    cultesPresences,
   });
 });
 

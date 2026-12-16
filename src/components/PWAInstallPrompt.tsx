@@ -1,12 +1,43 @@
-import React, { useState } from 'react';
-import { Download, Share, X, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Download, Share, X, CheckCircle2, RefreshCw } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
+import { getPendingOfflinePresences } from '../utils/offlinePresenceSync';
 
 export const PWAInstallPrompt: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, isInstalling, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showIOSModal, setShowIOSModal] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const [pendingCount, setPendingCount] = useState<number>(() => getPendingOfflinePresences().length);
+  const [justSyncedCount, setJustSyncedCount] = useState<number>(0);
+
+  useEffect(() => {
+    const handlePendingChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ count?: number }>).detail;
+      if (typeof detail?.count === 'number') {
+        setPendingCount(detail.count);
+      } else {
+        setPendingCount(getPendingOfflinePresences().length);
+      }
+    };
+
+    const handleSynced = (e: Event) => {
+      const detail = (e as CustomEvent<{ syncedCount?: number }>).detail;
+      const count = detail?.syncedCount || 0;
+      if (count > 0) {
+        setJustSyncedCount(count);
+        setTimeout(() => setJustSyncedCount(0), 6000);
+      }
+      setPendingCount(getPendingOfflinePresences().length);
+    };
+
+    window.addEventListener('vases:pending-presences-changed', handlePendingChanged);
+    window.addEventListener('vases:presences-synced', handleSynced);
+    return () => {
+      window.removeEventListener('vases:pending-presences-changed', handlePendingChanged);
+      window.removeEventListener('vases:presences-synced', handleSynced);
+    };
+  }, []);
 
   const handleInstallClick = async () => {
     if (isInstallable) {
@@ -19,9 +50,32 @@ export const PWAInstallPrompt: React.FC = () => {
   return (
     <>
       {!isOnline && (
-        <div className="fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
-          <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-          Mode hors ligne — Données en cache utilisées.
+        <div className="fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xl border border-amber-400/50 max-w-sm">
+          <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse shrink-0" />
+          <span>
+            Mode hors ligne
+            {pendingCount > 0
+              ? ` — ${pendingCount} présence${pendingCount > 1 ? 's' : ''} en attente d'envoi auto`
+              : ' — Pointage disponible (envoi auto dès connexion)'}
+          </span>
+        </div>
+      )}
+
+      {isOnline && pendingCount > 0 && (
+        <div className="fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#0A3D36] px-3.5 py-2 text-xs font-bold text-[#F5DE98] shadow-xl border border-[#C59A27]/60 max-w-sm">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#E5B22F] shrink-0" />
+          <span>
+            Synchronisation de {pendingCount} présence{pendingCount > 1 ? 's' : ''} vers le Pasteur & Responsables...
+          </span>
+        </div>
+      )}
+
+      {isOnline && pendingCount === 0 && justSyncedCount > 0 && (
+        <div className="fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xl border border-emerald-400/60 max-w-md">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>
+            {justSyncedCount} présence{justSyncedCount > 1 ? 's' : ''} hors ligne transmise{justSyncedCount > 1 ? 's' : ''} au Pasteur Samuel YOMO et aux Responsables !
+          </span>
         </div>
       )}
 

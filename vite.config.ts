@@ -59,6 +59,35 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
+              urlPattern: /\/api\/pastor\/cultes-presences(\/sync)?$/i,
+              handler: 'NetworkOnly',
+              method: 'POST',
+              options: {
+                backgroundSync: {
+                  name: 'vases-cultes-presences-outbox',
+                  options: {
+                    maxRetentionTime: 60 * 24 * 14, // 14 jours
+                  },
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/(data\/all|pastor\/cultes-presences|pastor\/data|tribes|members|departments).*$/i,
+              handler: 'NetworkFirst',
+              method: 'GET',
+              options: {
+                cacheName: 'vases-api-cache',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

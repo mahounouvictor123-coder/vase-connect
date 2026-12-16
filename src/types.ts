@@ -504,6 +504,9 @@ export interface CultePresenceRecord {
   confirmeAt: string;
   source: 'LIEN_MEMBRE' | 'PASTEUR_MANUEL';
   notes?: string;
+  syncStatus?: 'synced' | 'pending_offline';
+  offlineQueuedAt?: string;
+  syncedAt?: string;
 }
 
 export interface CulteResume {
@@ -674,6 +677,7 @@ export interface CoeurCampagneAide {
 
 export type DelegationPortionType =
   | 'MEMBRE'
+  | 'ASSISTANT_PASTEUR'
   | 'RESPONSABLE_PRESENCES'
   | 'RESPONSABLE_TRIBU'
   | 'BERGER_FAMILLE'

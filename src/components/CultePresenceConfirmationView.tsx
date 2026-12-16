@@ -18,6 +18,8 @@ import {
   ShieldCheck,
   Check,
   Copy,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import {
   CulteServiceType,
@@ -29,6 +31,12 @@ import {
 } from '../types';
 
 import { normalizeText, phonesMatch } from '../utils/presenceUtils';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+import {
+  flushPendingOfflinePresences,
+  getPendingOfflinePresences,
+  isSamePresenceSlot,
+} from '../utils/offlinePresenceSync';
 
 interface CultePresenceConfirmationViewProps {
   initialDate?: string;
@@ -37,7 +45,7 @@ interface CultePresenceConfirmationViewProps {
   tribeMembers: TribeMember[];
   allMembers?: UserProfile[];
   currentUser?: UserProfile | null;
-  onConfirmPresence: (presence: CultePresenceRecord) => Promise<void> | void;
+  onConfirmPresence: (presence: CultePresenceRecord) => Promise<CultePresenceRecord | void> | CultePresenceRecord | void;
   onBackToHome: () => void;
   onOpenPastorSpace?: () => void;
 }
@@ -82,9 +90,45 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
   const [notes, setNotes] = useState('');
 
   // États de soumission et succès
+  const isOnline = useOnlineStatus();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+  const [pendingCount, setPendingCount] = useState<number>(() => getPendingOfflinePresences().length);
   const [confirmedRecord, setConfirmedRecord] = useState<CultePresenceRecord | null>(null);
   const [isCopiedShare, setIsCopiedShare] = useState(false);
+
+  React.useEffect(() => {
+    const updatePending = () => setPendingCount(getPendingOfflinePresences().length);
+    const handleSynced = (e: Event) => {
+      updatePending();
+      const detail = (e as CustomEvent<{ syncedRecords?: CultePresenceRecord[] }>).detail;
+      const syncedList = detail?.syncedRecords || [];
+      setConfirmedRecord((prev) => {
+        if (!prev) return prev;
+        const matched = syncedList.find((sr) => isSamePresenceSlot(sr, prev));
+        if (matched || prev.syncStatus === 'pending_offline') {
+          return { ...(matched || prev), syncStatus: 'synced', syncedAt: new Date().toISOString() };
+        }
+        return prev;
+      });
+    };
+    window.addEventListener('vases:pending-presences-changed', updatePending);
+    window.addEventListener('vases:presences-synced', handleSynced);
+    return () => {
+      window.removeEventListener('vases:pending-presences-changed', updatePending);
+      window.removeEventListener('vases:presences-synced', handleSynced);
+    };
+  }, []);
+
+  const handleManualSync = async () => {
+    setIsManualSyncing(true);
+    try {
+      await flushPendingOfflinePresences();
+      setPendingCount(getPendingOfflinePresences().length);
+    } finally {
+      setIsManualSyncing(false);
+    }
+  };
 
   // Fusionner les membres préinscrits (Tribus + Annuaire membres) sans doublons
   const searchableMembers = useMemo<TribeMember[]>(() => {
@@ -232,8 +276,9 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
         notes: notes.trim() ? notes.trim() : undefined,
       };
 
-      await onConfirmPresence(record);
-      setConfirmedRecord(record);
+      const savedRecord = await onConfirmPresence(record);
+      setConfirmedRecord(savedRecord || { ...record, syncStatus: isOnline ? 'synced' : 'pending_offline' });
+      setPendingCount(getPendingOfflinePresences().length);
     } catch (err) {
       console.error('Erreur confirmation présence:', err);
     } finally {
@@ -277,14 +322,34 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
       <div className="min-h-[85vh] py-10 px-4 sm:px-6 flex items-center justify-center">
         <div className="max-w-xl w-full bg-white rounded-3xl shadow-2xl border border-[#C59A27]/30 overflow-hidden text-center p-6 sm:p-10 space-y-6 animate-fadeIn">
           {/* Badge & Icône de Victoire */}
-          <div className="w-20 h-20 mx-auto rounded-full bg-emerald-50 border-4 border-emerald-500/30 flex items-center justify-center text-emerald-600 shadow-inner">
-            <CheckCircle2 className="w-10 h-10 animate-bounce" />
+          <div
+            className={`w-20 h-20 mx-auto rounded-full border-4 flex items-center justify-center shadow-inner ${
+              confirmedRecord.syncStatus === 'pending_offline'
+                ? 'bg-amber-50 border-amber-500/40 text-amber-600'
+                : 'bg-emerald-50 border-emerald-500/30 text-emerald-600'
+            }`}
+          >
+            {confirmedRecord.syncStatus === 'pending_offline' ? (
+              <WifiOff className="w-10 h-10" />
+            ) : (
+              <CheckCircle2 className="w-10 h-10 animate-bounce" />
+            )}
           </div>
 
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#C59A27]/15 border border-[#C59A27]/40 text-[#0A3D36] text-xs font-black uppercase tracking-wider">
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
+                confirmedRecord.syncStatus === 'pending_offline'
+                  ? 'bg-amber-100 border border-amber-300 text-amber-900'
+                  : 'bg-[#C59A27]/15 border border-[#C59A27]/40 text-[#0A3D36]'
+              }`}
+            >
               <Crown className="w-3.5 h-3.5 text-[#C59A27]" />
-              <span>Présence Enregistrée avec Succès</span>
+              <span>
+                {confirmedRecord.syncStatus === 'pending_offline'
+                  ? 'Présence Sauvegardée Hors Ligne (Envoi Auto)'
+                  : 'Présence Transmise au Pasteur & Responsables'}
+              </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-[#0A3D36]">
               Alléluia ! Bienvenue dans la Présence de Dieu
@@ -292,6 +357,11 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
             <p className="text-slate-600 text-sm">
               Merci cher(e) <strong className="text-slate-900 font-black">{confirmedRecord.prenom} {confirmedRecord.nom}</strong> ! Votre présence au culte a bien été enregistrée pour votre tribu.
             </p>
+            {confirmedRecord.syncStatus === 'pending_offline' && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold leading-relaxed">
+                📴 Vous êtes actuellement hors ligne. Votre confirmation est sécurisée sur cet appareil et sera transmise automatiquement au <strong>Pasteur Samuel YOMO</strong> et aux <strong>Responsables</strong> dès que votre téléphone captera internet.
+              </div>
+            )}
           </div>
 
           {/* Carte Récapitulative */}
@@ -434,6 +504,48 @@ export const CultePresenceConfirmationView: React.FC<CultePresenceConfirmationVi
           <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
             Bien-aimé(e), nous célébrons Dieu chaque dimanche à <strong>07h30 (1er Culte)</strong> et à <strong>10h30 (2ème Culte)</strong>. Confirmez votre venue en sélectionnant votre culte et en tapant votre nom ou en vous inscrivant. Votre présence est automatiquement dénotée pour votre Tribu dans le tableau pastoral !
           </p>
+
+          {/* Indicateur de mode hors ligne / synchro automatique */}
+          {(!isOnline || pendingCount > 0) && (
+            <div
+              className={`mt-2 rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                !isOnline
+                  ? 'bg-amber-500/20 border-amber-300/60 text-amber-100'
+                  : 'bg-emerald-500/20 border-emerald-300/60 text-emerald-100'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {!isOnline ? (
+                  <WifiOff className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                ) : (
+                  <RefreshCw className={`w-4 h-4 text-emerald-300 shrink-0 mt-0.5 ${isManualSyncing ? 'animate-spin' : ''}`} />
+                )}
+                <div>
+                  <span className="font-black block">
+                    {!isOnline
+                      ? 'Mode hors ligne actif — Pointage garanti'
+                      : `${pendingCount} confirmation(s) hors ligne prête(s) à être envoyée(s)`}
+                  </span>
+                  <span className="text-[11px] opacity-90">
+                    {!isOnline
+                      ? 'Vous pouvez confirmer votre présence sans internet : elle sera transmise automatiquement au Pasteur Samuel YOMO et aux Responsables dès le retour du réseau.'
+                      : 'Votre téléphone est connecté : cliquez pour envoyer immédiatement ou attendez quelques secondes.'}
+                  </span>
+                </div>
+              </div>
+              {isOnline && pendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleManualSync}
+                  disabled={isManualSyncing}
+                  className="px-3 py-1.5 rounded-xl bg-[#C59A27] hover:bg-[#b0871e] text-slate-950 font-black text-xs shrink-0 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isManualSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isManualSyncing ? 'Envoi...' : 'Synchroniser maintenant'}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

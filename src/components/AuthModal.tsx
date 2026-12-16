@@ -32,6 +32,7 @@ import {
   FamilleHonneur,
   DepartmentItem,
   TribeInfo,
+  PastorDelegation,
 } from '../types';
 import { PASTOR_USER_PROFILE, PASTORAL_ACCESS_PASSCODE } from '../data/pastorData';
 import { INFLUENCE_GATES } from '../data/influenceGatesData';
@@ -55,6 +56,11 @@ import {
   LeadershipCategory,
 } from '../data/leadershipData';
 import { updateGateResponsible } from '../data/gateLeadershipData';
+import {
+  getPastorDelegations,
+  savePastorDelegations,
+  generateRandomAccessCode,
+} from '../data/pastorDelegationsData';
 import { PhotoUploader } from './common/PhotoUploader';
 
 export interface RegisterAffiliationData {
@@ -73,6 +79,7 @@ interface AuthModalProps {
     user: UserProfile,
     affiliation: RegisterAffiliationData
   ) => void;
+  onActivateDelegation?: (delegation: PastorDelegation) => void;
   availableMembers: UserProfile[];
   tribes?: TribeInfo[];
   departments?: DepartmentItem[];
@@ -84,6 +91,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   onLoginSuccess,
   onRegisterMember,
+  onActivateDelegation,
   availableMembers,
   tribes = INITIAL_TRIBES,
   departments = INITIAL_DEPARTMENTS_DATA,
@@ -111,6 +119,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [selectedLeadershipAccountId, setSelectedLeadershipAccountId] = useState<string>('');
   const [respAccessCode, setRespAccessCode] = useState('');
   const [showRespAccessCode, setShowRespAccessCode] = useState(false);
+  const [apSupervisedDeptIds, setApSupervisedDeptIds] = useState<string[]>(() =>
+    departments.slice(0, 3).map((d) => d.id)
+  );
 
   // Update states whenever modal is opened
   useEffect(() => {
@@ -123,6 +134,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setClaimedSpaceIds(getRegisteredLeadershipSpaceIds());
     }
   }, [isOpen]);
+
+  // Pré-sélectionner les départements coiffés selon le pôle AP choisi
+  useEffect(() => {
+    if (!selectedLeadershipAccountId) return;
+    if (selectedLeadershipAccountId.startsWith('lead-ap-')) {
+      const keywordMap: Record<string, string[]> = {
+        'lead-ap-louange-medias': ['chantre', 'louange', 'chorale', 'com', 'digital', 'media', 'art'],
+        'lead-ap-intercession-accueil': ['intercess', 'priere', 'accueil', 'protocol', 'ordre', 'secur'],
+        'lead-ap-jeunesse-education': ['jeunesse', 'enfant', 'bloom', 'academie', 'ecole', 'couple', 'femme', 'homme'],
+        'lead-ap-evangelisation-social': ['evang', 'mission', 'coeur', 'social', 'diacon', 'projet'],
+      };
+      const kws = keywordMap[selectedLeadershipAccountId] || [];
+      const matched = departments
+        .filter((d) =>
+          kws.some(
+            (kw) =>
+              d.id.toLowerCase().includes(kw) || d.name.toLowerCase().includes(kw)
+          )
+        )
+        .map((d) => d.id);
+      setApSupervisedDeptIds(matched.length > 0 ? matched : departments.slice(0, 3).map((d) => d.id));
+    }
+  }, [selectedLeadershipAccountId, departments]);
 
   // ==========================================
   // REGISTRATION FORM STATES (COMMON)
@@ -364,6 +398,44 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ? (targetAccount.targetId as TribeId)
             : regTribeId;
 
+        const isAP = targetAccount.category === 'ASSISTANT_PASTEUR';
+        const chosenApDeptIds = isAP
+          ? apSupervisedDeptIds.length > 0
+            ? apSupervisedDeptIds
+            : departments.slice(0, 3).map((d) => d.id)
+          : [];
+        const supervisedDeptNames = isAP
+          ? departments.filter((d) => chosenApDeptIds.includes(d.id)).map((d) => d.name)
+          : [];
+
+        if (isAP) {
+          const apDelegation: PastorDelegation = {
+            id: 'del-ap-' + Date.now(),
+            nomBeneficiaire: leaderFullName,
+            telephoneBeneficiaire: regPhone.trim(),
+            typePortion: 'ASSISTANT_PASTEUR',
+            titreRole: `${targetAccount.targetName} (Supervision des Départements)`,
+            ongletsAutorises: ['departements', 'accueil', 'presence_culte', 'pastor'],
+            portionsPastoralesAutorisees: ['templates', 'presences', 'inbox', 'membres'],
+            entiteAssociee:
+              supervisedDeptNames.length > 0
+                ? `${targetAccount.targetName} — ${supervisedDeptNames.length} département(s) coiffé(s)`
+                : targetAccount.targetName,
+            codeAccesCourt: generateRandomAccessCode('VC-AP'),
+            actif: true,
+            notesPastorales: `Assistant Pasteur (AP) accrédité — Coiffe les départements : ${supervisedDeptNames.join(', ') || 'Ensemble des départements'}.`,
+            dateCreation: new Date().toISOString(),
+          };
+          const allDels = getPastorDelegations();
+          savePastorDelegations([apDelegation, ...allDels]);
+          try {
+            localStorage.setItem('vases_active_delegation', JSON.stringify(apDelegation));
+          } catch {}
+          if (onActivateDelegation) {
+            onActivateDelegation(apDelegation);
+          }
+        }
+
         const newLeaderUser: UserProfile = {
           id: generatedId,
           phone: regPhone.trim(),
@@ -374,20 +446,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           firstName: regFirstName.trim().charAt(0).toUpperCase() + regFirstName.trim().slice(1),
           lastName: regLastName.trim().toUpperCase(),
           photoUrl: leaderPhoto,
-          profession: regProfession.trim() || targetAccount.title,
-          bio: `Responsable nommé(e) : ${targetAccount.title} pour « ${targetAccount.targetName} ».`,
+          profession: regProfession.trim() || (isAP ? 'Assistant Pasteur (AP)' : targetAccount.title),
+          bio: isAP
+            ? `Assistant Pasteur (AP) — ${targetAccount.targetName}. Coiffe les responsables de département (${supervisedDeptNames.join(', ') || 'Directoire'}).`
+            : `Responsable nommé(e) : ${targetAccount.title} pour « ${targetAccount.targetName} ».`,
           city: 'Cotonou',
           country: 'Bénin',
-          skills: [targetAccount.title, regProfession.trim() || 'Leadership'],
-          activities: [targetAccount.targetName, 'Directoire Pastoral'],
-          departmentId:
-            targetAccount.category === 'CHEF_DEPARTEMENT' && targetAccount.targetId
-              ? targetAccount.targetId
-              : regDepartmentId,
-          departmentName:
-            targetAccount.category === 'CHEF_DEPARTEMENT'
-              ? targetAccount.targetName
-              : selectedDeptInfo?.name || 'Département',
+          skills: isAP
+            ? ['Assistant Pasteur (AP)', 'Supervision des Départements', regProfession.trim() || 'Leadership Pastoral']
+            : [targetAccount.title, regProfession.trim() || 'Leadership'],
+          activities: isAP
+            ? [
+                'Assistant Pasteur (AP)',
+                ...(supervisedDeptNames.length > 0 ? supervisedDeptNames : ['Coordination des Départements']),
+              ]
+            : [targetAccount.targetName, 'Directoire Pastoral'],
+          departmentId: isAP
+            ? chosenApDeptIds[0] || regDepartmentId
+            : targetAccount.category === 'CHEF_DEPARTEMENT' && targetAccount.targetId
+            ? targetAccount.targetId
+            : regDepartmentId,
+          departmentName: isAP
+            ? supervisedDeptNames.join(', ') || targetAccount.targetName
+            : targetAccount.category === 'CHEF_DEPARTEMENT'
+            ? targetAccount.targetName
+            : selectedDeptInfo?.name || 'Département',
+          departmentIds: isAP ? chosenApDeptIds : undefined,
+          departmentNames: isAP ? supervisedDeptNames : undefined,
           availableForOpportunities: true,
           availableForMissions: true,
           status: 'DISPONIBLE',
@@ -1083,6 +1168,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </p>
                     </div>
 
+                    {/* Fenêtre dédiée Assistant Pasteur (AP) */}
+                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950 via-[#0A3D36] to-slate-900 text-white border border-indigo-400/40 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                          🎖️ Fenêtre Assistant Pasteur (AP)
+                        </span>
+                        <p className="text-xs font-black text-white">
+                          Vous êtes Assistant Pasteur (AP) et coiffez les Responsables de Départements ?
+                        </p>
+                        <p className="text-[11px] text-indigo-100/90">
+                          Ouvrez l&apos;espace d&apos;inscription AP pour sélectionner votre pôle et les départements sous votre supervision.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRespSpaceCategory('ASSISTANT_PASTEUR');
+                          const firstAp = getLeadershipAccounts().find(
+                            (a) =>
+                              a.category === 'ASSISTANT_PASTEUR' &&
+                              !a.id.includes('generic') &&
+                              !claimedSpaceIds.includes(a.id)
+                          );
+                          if (firstAp) {
+                            setSelectedLeadershipAccountId(firstAp.id);
+                          }
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-[11px] font-black shrink-0 transition-all cursor-pointer ${
+                          respSpaceCategory === 'ASSISTANT_PASTEUR'
+                            ? 'bg-amber-400 text-[#0A3D36]'
+                            : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
+                        }`}
+                      >
+                        {respSpaceCategory === 'ASSISTANT_PASTEUR' ? '✓ Fenêtre AP ouverte' : 'Ouvrir la Fenêtre AP'}
+                      </button>
+                    </div>
+
                     {/* 1. Filtre par Catégorie d'Espace */}
                     <div>
                       <label className="text-xs font-bold text-slate-700 block mb-1.5">
@@ -1099,6 +1221,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           }`}
                         >
                           Tous les Espaces
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRespSpaceCategory('ASSISTANT_PASTEUR')}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 transition-all ${
+                            respSpaceCategory === 'ASSISTANT_PASTEUR'
+                              ? 'bg-indigo-700 text-white'
+                              : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
+                          }`}
+                        >
+                          🎖️ Assistants Pasteurs (AP)
                         </button>
                         <button
                           type="button"
@@ -1171,6 +1304,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         })}
                       </select>
                     </div>
+
+                    {/* Départements coiffés par l'Assistant Pasteur (AP) */}
+                    {(respSpaceCategory === 'ASSISTANT_PASTEUR' ||
+                      selectedLeadershipAccountId.startsWith('lead-ap-')) && (
+                      <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black text-indigo-950 uppercase tracking-wide">
+                            🎖️ Départements & Responsables coiffés par cet Assistant Pasteur (AP)
+                          </span>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-700 text-white">
+                            {apSupervisedDeptIds.length} département(s)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-indigo-900">
+                          Cochez les départements dont vous supervisez les responsables :
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                          {departments.map((dept) => {
+                            const checked = apSupervisedDeptIds.includes(dept.id);
+                            return (
+                              <label
+                                key={dept.id}
+                                className={`flex items-center gap-2 p-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-white border-indigo-400 text-indigo-950 shadow-2xs'
+                                    : 'bg-white/60 border-slate-200 text-slate-600 hover:bg-white'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setApSupervisedDeptIds((prev) =>
+                                      prev.includes(dept.id)
+                                        ? prev.filter((id) => id !== dept.id)
+                                        : [...prev, dept.id]
+                                    )
+                                  }
+                                  className="w-3.5 h-3.5 accent-indigo-700 rounded"
+                                />
+                                <span className="truncate">{dept.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {/* 3. Mot de passe / code d'accès envoyé par le pasteur */}
                     <div className="p-4 rounded-2xl bg-amber-50/80 border-2 border-amber-300 space-y-2">

@@ -1,6 +1,12 @@
 import { UserProfile } from '../types';
 
-export type LeadershipCategory = 'PASTEUR' | 'CHEF_TRIBU' | 'BERGER_FAMILLE' | 'CHEF_DEPARTEMENT' | 'RESPONSABLE_PORTE';
+export type LeadershipCategory =
+  | 'PASTEUR'
+  | 'ASSISTANT_PASTEUR'
+  | 'CHEF_TRIBU'
+  | 'BERGER_FAMILLE'
+  | 'CHEF_DEPARTEMENT'
+  | 'RESPONSABLE_PORTE';
 
 export interface LeadershipAccount {
   id: string;
@@ -29,6 +35,71 @@ export const INITIAL_LEADERSHIP_ACCOUNTS: LeadershipAccount[] = [
     passcode: '7777',
     photoUrl: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
     description: 'Accès exclusif du Pasteur Samuel YOMO à la vision d\'ensemble, rapports consolidés, résumés de cultes, annuaire confidentiel des fidèles et alertes urgentes.',
+  },
+
+  // 1B. Assistants Pasteurs (AP) — Coiffent les Responsables de Départements
+  {
+    id: 'lead-ap-louange-medias',
+    category: 'ASSISTANT_PASTEUR',
+    title: 'Assistant Pasteur (AP)',
+    targetName: 'AP — Pôle Louange, Médias & Arts Sacrés',
+    targetId: 'ap-pole-louange-medias',
+    holderName: 'Assistant Pasteur (AP) Pôle Louange & Médias',
+    phone: '+229 97 11 66 01',
+    email: 'ap.louange@vasesconnect.org',
+    passcode: '6601',
+    photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
+    description: 'Supervise et coiffe les Responsables des départements Chorale, Louange, Communication, Digital & Régie audiovisuelle.',
+  },
+  {
+    id: 'lead-ap-intercession-accueil',
+    category: 'ASSISTANT_PASTEUR',
+    title: 'Assistant Pasteur (AP)',
+    targetName: 'AP — Pôle Intercession, Accueil & Protocole',
+    targetId: 'ap-pole-intercession-accueil',
+    holderName: 'Assistant Pasteur (AP) Pôle Intercession & Protocole',
+    phone: '+229 97 11 66 02',
+    email: 'ap.intercession@vasesconnect.org',
+    passcode: '6602',
+    photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80',
+    description: 'Supervise et coiffe les Responsables des départements Intercession, Accueil, Protocole, Ordre & Service du Sanctuaire.',
+  },
+  {
+    id: 'lead-ap-jeunesse-education',
+    category: 'ASSISTANT_PASTEUR',
+    title: 'Assistant Pasteur (AP)',
+    targetName: 'AP — Pôle Jeunesse, Éducation & Familles',
+    targetId: 'ap-pole-jeunesse-education',
+    holderName: 'Assistant Pasteur (AP) Pôle Jeunesse & Éducation',
+    phone: '+229 97 11 66 03',
+    email: 'ap.jeunesse@vasesconnect.org',
+    passcode: '6603',
+    photoUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=400&auto=format&fit=crop&q=80',
+    description: 'Supervise et coiffe les Responsables des départements Jeunesse, Bloom/Enfants, Académie, Couples & Formation Biblique.',
+  },
+  {
+    id: 'lead-ap-evangelisation-social',
+    category: 'ASSISTANT_PASTEUR',
+    title: 'Assistant Pasteur (AP)',
+    targetName: 'AP — Pôle Évangélisation, Missions & Social',
+    targetId: 'ap-pole-evangelisation-social',
+    holderName: 'Assistant Pasteur (AP) Pôle Évangélisation & Social',
+    phone: '+229 97 11 66 04',
+    email: 'ap.missions@vasesconnect.org',
+    passcode: '6604',
+    photoUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=400&auto=format&fit=crop&q=80',
+    description: 'Supervise et coiffe les Responsables des départements Évangélisation, Missions, Cœur d\'Honneur & Projets Stratégiques.',
+  },
+  {
+    id: 'lead-ap-generic',
+    category: 'ASSISTANT_PASTEUR',
+    title: 'Assistants Pasteurs (AP) — Accès Général',
+    targetName: 'Collège des Assistants Pasteurs (Supervision Départements)',
+    holderName: 'Collège des Assistants Pasteurs (AP)',
+    phone: '+229 97 00 66 66',
+    passcode: '6666',
+    photoUrl: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=400&auto=format&fit=crop&q=80',
+    description: 'Code passe-partout officiel pour les Assistants Pasteurs (AP) qui coiffent les responsables de départements.',
   },
 
   // 2. Chefs de Tribus (Patriarches & Matriarches)
@@ -501,8 +572,19 @@ export function getLeadershipAccounts(): LeadershipAccount[] {
   try {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY_ACCOUNTS);
     if (saved) {
-      const parsed = JSON.parse(saved);
+      const parsed = JSON.parse(saved) as LeadershipAccount[];
       if (Array.isArray(parsed) && parsed.length > 0) {
+        // Injecter automatiquement les comptes Assistant Pasteur (AP) s'ils ne sont pas encore dans le cache local
+        const missingAP = INITIAL_LEADERSHIP_ACCOUNTS.filter(
+          (initAcc) =>
+            initAcc.category === 'ASSISTANT_PASTEUR' &&
+            !parsed.some((p) => p.id === initAcc.id)
+        );
+        if (missingAP.length > 0) {
+          const merged = [parsed[0], ...missingAP, ...parsed.slice(1)];
+          localStorage.setItem(LOCAL_STORAGE_KEY_ACCOUNTS, JSON.stringify(merged));
+          return merged;
+        }
         return parsed;
       }
     }

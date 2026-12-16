@@ -18,6 +18,7 @@ import {
   BookOpen,
   Sparkles,
   ExternalLink,
+  Shield,
 } from 'lucide-react';
 import { RapportSoumis, RapportTemplate, UserProfile } from '../types';
 import { LeadershipCategory } from '../data/leadershipData';
@@ -47,6 +48,8 @@ export const CreateSendReportModal: React.FC<CreateSendReportModalProps> = ({
   // Category defaults
   const getCategoryTitle = () => {
     switch (category) {
+      case 'ASSISTANT_PASTEUR':
+        return 'Rapport de Supervision • Assistant Pasteur (AP)';
       case 'CHEF_TRIBU':
         return 'Rapport de Tribu • Patriarche / Matriarche';
       case 'BERGER_FAMILLE':
@@ -61,6 +64,8 @@ export const CreateSendReportModal: React.FC<CreateSendReportModalProps> = ({
 
   const getRoleLabel = () => {
     switch (category) {
+      case 'ASSISTANT_PASTEUR':
+        return 'Assistant Pasteur (AP)';
       case 'CHEF_TRIBU':
         return 'Patriarche / Matriarche de Tribu';
       case 'BERGER_FAMILLE':
@@ -75,7 +80,14 @@ export const CreateSendReportModal: React.FC<CreateSendReportModalProps> = ({
 
   // Form states
   const [entiteConcernee, setEntiteConcernee] = useState(
-    defaultEntityName || (category === 'CHEF_TRIBU' ? 'Tribu de Juda' : category === 'BERGER_FAMILLE' ? 'Famille Grâce & Vie' : 'Département Communication')
+    defaultEntityName ||
+      (category === 'ASSISTANT_PASTEUR'
+        ? 'Directoire des Départements (AP)'
+        : category === 'CHEF_TRIBU'
+        ? 'Tribu de Juda'
+        : category === 'BERGER_FAMILLE'
+        ? 'Famille Grâce & Vie'
+        : 'Département Communication')
   );
   const [auteurNom, setAuteurNom] = useState(
     defaultLeaderName || (currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : '')
@@ -210,6 +222,7 @@ export const CreateSendReportModal: React.FC<CreateSendReportModalProps> = ({
         <div className="bg-gradient-to-r from-[#062722] via-[#0A3D36] to-[#135E54] p-5 sm:p-6 text-white flex items-center justify-between relative">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#C59A27]/20 border border-[#C59A27]/40 flex items-center justify-center text-[#E5B22F]">
+              {category === 'ASSISTANT_PASTEUR' && <Shield className="w-5 h-5 text-[#E5B22F]" />}
               {category === 'CHEF_TRIBU' && <Crown className="w-5 h-5 text-[#E5B22F]" />}
               {category === 'BERGER_FAMILLE' && <Home className="w-5 h-5 text-[#E5B22F]" />}
               {category === 'CHEF_DEPARTEMENT' && <Award className="w-5 h-5 text-[#E5B22F]" />}

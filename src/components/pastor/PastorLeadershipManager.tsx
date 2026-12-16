@@ -141,6 +141,7 @@ export const PastorLeadershipManager: React.FC<PastorLeadershipManagerProps> = (
   const categoryCounts = useMemo(() => {
     return {
       total: accounts.length,
+      ap: accounts.filter((a) => a.category === 'ASSISTANT_PASTEUR').length,
       portes: accounts.filter((a) => a.category === 'RESPONSABLE_PORTE').length,
       tribus: accounts.filter((a) => a.category === 'CHEF_TRIBU').length,
       familles: accounts.filter((a) => a.category === 'BERGER_FAMILLE').length,
@@ -346,10 +347,14 @@ export const PastorLeadershipManager: React.FC<PastorLeadershipManagerProps> = (
         </div>
 
         {/* Counter KPI pills */}
-        <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+        <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
           <div className="bg-black/25 p-3 rounded-2xl border border-white/10">
             <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Responsables</span>
             <span className="text-xl font-black text-white">{categoryCounts.total}</span>
+          </div>
+          <div className="bg-indigo-950/50 p-3 rounded-2xl border border-indigo-400/30">
+            <span className="text-[10px] uppercase font-bold text-indigo-200 block">Assistants Pasteurs (AP)</span>
+            <span className="text-xl font-black text-indigo-200">{categoryCounts.ap}</span>
           </div>
           <div className="bg-black/25 p-3 rounded-2xl border border-white/10">
             <span className="text-[10px] uppercase font-bold text-amber-300 block">12 Portes d'Influence</span>
@@ -403,6 +408,18 @@ export const PastorLeadershipManager: React.FC<PastorLeadershipManagerProps> = (
             }`}
           >
             Tous ({categoryCounts.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveCategory('ASSISTANT_PASTEUR')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all flex items-center gap-1.5 ${
+              activeCategory === 'ASSISTANT_PASTEUR'
+                ? 'bg-indigo-700 text-white shadow-xs'
+                : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
+            }`}
+          >
+            <Shield className="w-3 h-3 text-indigo-500" />
+            <span>Assistants Pasteurs AP ({categoryCounts.ap})</span>
           </button>
           <button
             type="button"
@@ -475,7 +492,9 @@ export const PastorLeadershipManager: React.FC<PastorLeadershipManagerProps> = (
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span
                     className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
-                      account.category === 'RESPONSABLE_PORTE'
+                      account.category === 'ASSISTANT_PASTEUR'
+                        ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
+                        : account.category === 'RESPONSABLE_PORTE'
                         ? 'bg-amber-100 text-amber-900 border border-amber-300'
                         : account.category === 'CHEF_TRIBU'
                         ? 'bg-purple-100 text-purple-900 border border-purple-300'
@@ -484,7 +503,9 @@ export const PastorLeadershipManager: React.FC<PastorLeadershipManagerProps> = (
                         : 'bg-blue-100 text-blue-900 border border-blue-300'
                     }`}
                   >
-                    {account.category === 'RESPONSABLE_PORTE'
+                    {account.category === 'ASSISTANT_PASTEUR'
+                      ? 'Assistant Pasteur (AP)'
+                      : account.category === 'RESPONSABLE_PORTE'
                       ? 'Porte d\'Influence'
                       : account.category === 'CHEF_TRIBU'
                       ? 'Tribu d\'Israël'

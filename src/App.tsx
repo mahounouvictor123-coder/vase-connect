@@ -60,6 +60,15 @@ import {
 } from './data/pastorData';
 import { CultePresenceConfirmationView } from './components/CultePresenceConfirmationView';
 import {
+  enqueuePendingOfflinePresence,
+  flushPendingOfflinePresences,
+  getPendingOfflinePresences,
+  hydratePendingFromIDB,
+  mergePresencesWithPending,
+  reconcilePendingWithServerPresences,
+  removePendingOfflinePresenceByIdOrSlot,
+} from './utils/offlinePresenceSync';
+import {
   UserProfile,
   ProductItem,
   OpportunityItem,
@@ -96,7 +105,16 @@ export default function App() {
     } catch {}
     return null;
   });
-  const [members, setMembers] = useState<UserProfile[]>(MOCK_MEMBERS);
+  const [members, setMembers] = useState<UserProfile[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_members_directory');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_MEMBERS;
+  });
   const [products, setProducts] = useState<ProductItem[]>(MOCK_PRODUCTS);
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>(MOCK_OPPORTUNITIES);
   const [ads, setAds] = useState<MemberAd[]>(MOCK_MEMBER_ADS);
@@ -114,7 +132,16 @@ export default function App() {
   const [gateMembers, setGateMembers] = useState<GateMemberProfile[]>(INITIAL_GATE_MEMBERS);
   const [selectedGateIdForView, setSelectedGateIdForView] = useState<InfluenceGateId | undefined>(undefined);
   const [selectedGateSubTabForView, setSelectedGateSubTabForView] = useState<'MEMBRES' | 'RESPONSABLE' | 'VISION' | undefined>(undefined);
-  const [tribes, setTribes] = useState(INITIAL_TRIBES);
+  const [tribes, setTribes] = useState(() => {
+    try {
+      const saved = localStorage.getItem('vases_tribes');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_TRIBES;
+  });
   const [tribeMembers, setTribeMembers] = useState<TribeMember[]>(() => {
     try {
       const saved = localStorage.getItem('vases_tribe_members');
@@ -126,18 +153,37 @@ export default function App() {
     return INITIAL_TRIBE_MEMBERS;
   });
   const [selectedTribeIdForView, setSelectedTribeIdForView] = useState<TribeId | undefined>(undefined);
-  const [famillesHonneur, setFamillesHonneur] = useState<FamilleHonneur[]>(INITIAL_FAMILLES_HONNEUR);
-  const [familleInscriptions, setFamilleInscriptions] = useState<FamilleHonneurInscription[]>(INITIAL_FAMILLE_INSCRIPTIONS);
-  const [cultes, setCultes] = useState<CulteResume[]>(INITIAL_CULTES_RESUMES);
-  const [cultesPresences, setCultesPresences] = useState<CultePresenceRecord[]>(() => {
+  const [famillesHonneur, setFamillesHonneur] = useState<FamilleHonneur[]>(() => {
     try {
-      const saved = localStorage.getItem('vases_cultes_presences');
+      const saved = localStorage.getItem('vases_familles_honneur');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return INITIAL_CULTE_PRESENCES;
+    return INITIAL_FAMILLES_HONNEUR;
+  });
+  const [familleInscriptions, setFamilleInscriptions] = useState<FamilleHonneurInscription[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_famille_inscriptions');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_FAMILLE_INSCRIPTIONS;
+  });
+  const [cultes, setCultes] = useState<CulteResume[]>(INITIAL_CULTES_RESUMES);
+  const [cultesPresences, setCultesPresences] = useState<CultePresenceRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_cultes_presences');
+      const baseList: CultePresenceRecord[] =
+        saved && Array.isArray(JSON.parse(saved)) && JSON.parse(saved).length > 0
+          ? JSON.parse(saved)
+          : INITIAL_CULTE_PRESENCES;
+      return mergePresencesWithPending(baseList, getPendingOfflinePresences());
+    } catch {}
+    return mergePresencesWithPending(INITIAL_CULTE_PRESENCES, getPendingOfflinePresences());
   });
   const [presenceParamDate, setPresenceParamDate] = useState<string | undefined>(undefined);
   const [presenceParamCulte, setPresenceParamCulte] = useState<CulteServiceType | undefined>(undefined);
@@ -308,9 +354,36 @@ export default function App() {
     return INITIAL_DEPARTMENTS_DATA;
   });
 
-  // Fonction centrale de synchronisation en temps réel de tous les membres, tribus et départements
+  // Fonction centrale de synchronisation en temps réel de tous les membres, tribus, départements et présences hors ligne
   const syncAllCommunityData = async () => {
     try {
+      // 1. Envoyer d'abord les présences confirmées hors ligne dès que la connexion est disponible
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        const flushResult = await flushPendingOfflinePresences();
+        if (flushResult.createdMembers.length > 0) {
+          setTribeMembers(prev => {
+            const next = [...prev];
+            flushResult.createdMembers.forEach(cm => {
+              if (!next.some(m => m.id === cm.id)) next.unshift(cm);
+            });
+            try {
+              localStorage.setItem('vases_tribe_members', JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+        }
+        if (flushResult.syncedCount > 0 && flushResult.serverPresences) {
+          const mergedAfterFlush = mergePresencesWithPending(
+            flushResult.serverPresences,
+            flushResult.remainingPending
+          );
+          setCultesPresences(mergedAfterFlush);
+          try {
+            localStorage.setItem('vases_cultes_presences', JSON.stringify(mergedAfterFlush));
+          } catch {}
+        }
+      }
+
       const res = await fetch('/api/data/all');
       if (!res.ok) return;
       const data = await res.json();
@@ -328,23 +401,37 @@ export default function App() {
       }
       if (data.tribes && Array.isArray(data.tribes)) {
         setTribes(data.tribes);
+        try {
+          localStorage.setItem('vases_tribes', JSON.stringify(data.tribes));
+        } catch {}
       }
       if (data.members && Array.isArray(data.members) && data.members.length > 0) {
         setMembers(data.members);
+        try {
+          localStorage.setItem('vases_members_directory', JSON.stringify(data.members));
+        } catch {}
       }
       if (data.gateMembers && Array.isArray(data.gateMembers)) {
         setGateMembers(data.gateMembers);
       }
       if (data.famillesHonneur && Array.isArray(data.famillesHonneur) && data.famillesHonneur.length > 0) {
         setFamillesHonneur(data.famillesHonneur);
+        try {
+          localStorage.setItem('vases_familles_honneur', JSON.stringify(data.famillesHonneur));
+        } catch {}
       }
       if (data.familleInscriptions && Array.isArray(data.familleInscriptions)) {
         setFamilleInscriptions(data.familleInscriptions);
+        try {
+          localStorage.setItem('vases_famille_inscriptions', JSON.stringify(data.familleInscriptions));
+        } catch {}
       }
       if (data.cultesPresences && Array.isArray(data.cultesPresences)) {
-        setCultesPresences(data.cultesPresences);
+        const remainingPending = reconcilePendingWithServerPresences(data.cultesPresences);
+        const mergedPresences = mergePresencesWithPending(data.cultesPresences, remainingPending);
+        setCultesPresences(mergedPresences);
         try {
-          localStorage.setItem('vases_cultes_presences', JSON.stringify(data.cultesPresences));
+          localStorage.setItem('vases_cultes_presences', JSON.stringify(mergedPresences));
         } catch {}
       }
       if (data.posts && Array.isArray(data.posts) && data.posts.length > 0) {
@@ -366,7 +453,7 @@ export default function App() {
         } catch {}
       }
     } catch {
-      // Ignoré en arrière-plan
+      // Ignoré en arrière-plan (ex: mode hors ligne)
     }
   };
 
@@ -680,11 +767,16 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
 
-    // Synchronisation initiale complète de toutes les entités (départements, tribus, membres)
-    syncAllCommunityData();
+    // Hydrater les éventuelles confirmations hors ligne depuis IndexedDB puis synchroniser dès que possible
+    hydratePendingFromIDB().then((pending) => {
+      if (pending.length > 0) {
+        setCultesPresences((prev) => mergePresencesWithPending(prev, pending));
+      }
+      syncAllCommunityData();
+    });
 
     // Synchronisation continue en temps réel toutes les 3.5 secondes
-    // pour que chaque fois qu'un membre s'inscrit, tous les autres utilisateurs le voient immédiatement
+    // pour que chaque fois qu'un membre s'inscrit ou se reconnecte, le Pasteur et les Responsables le voient immédiatement
     const syncInterval = setInterval(() => {
       syncAllCommunityData();
     }, 3500);
@@ -697,8 +789,12 @@ export default function App() {
         syncAllCommunityData();
       }
     };
+    const handleOnline = () => {
+      syncAllCommunityData();
+    };
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
 
     // Fetch live Cœur d'Honneur (campagnes et demandes)
     fetch('/api/coeur-honneur/campagnes')
@@ -748,9 +844,11 @@ export default function App() {
       .then(data => {
         const list = Array.isArray(data) ? data : data && Array.isArray(data.presences) ? data.presences : null;
         if (list && list.length > 0) {
-          setCultesPresences(list);
+          const remainingPending = reconcilePendingWithServerPresences(list);
+          const merged = mergePresencesWithPending(list, remainingPending);
+          setCultesPresences(merged);
           try {
-            localStorage.setItem('vases_cultes_presences', JSON.stringify(list));
+            localStorage.setItem('vases_cultes_presences', JSON.stringify(merged));
           } catch {}
         }
       })
@@ -761,6 +859,7 @@ export default function App() {
       clearInterval(syncInterval);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -1366,24 +1465,41 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const handleAddCultePresence = async (newPresence: CultePresenceRecord) => {
+  const updateCultePresenceInState = (record: CultePresenceRecord) => {
     setCultesPresences(prev => {
       const filtered = prev.filter(
         p =>
           !(
-            p.dateDimanche === newPresence.dateDimanche &&
-            p.culte === newPresence.culte &&
-            ((p.memberId && newPresence.memberId && p.memberId === newPresence.memberId) ||
-              (p.nom.toLowerCase().trim() === newPresence.nom.toLowerCase().trim() &&
-                p.prenom.toLowerCase().trim() === newPresence.prenom.toLowerCase().trim()))
+            p.id === record.id ||
+            (p.dateDimanche === record.dateDimanche &&
+              p.culte === record.culte &&
+              ((p.memberId && record.memberId && p.memberId === record.memberId) ||
+                (p.nom.toLowerCase().trim() === record.nom.toLowerCase().trim() &&
+                  p.prenom.toLowerCase().trim() === record.prenom.toLowerCase().trim())))
           )
       );
-      const next = [newPresence, ...filtered];
+      const next = [record, ...filtered];
       try {
         localStorage.setItem('vases_cultes_presences', JSON.stringify(next));
       } catch {}
       return next;
     });
+  };
+
+  const handleAddCultePresence = async (newPresence: CultePresenceRecord): Promise<CultePresenceRecord> => {
+    const isCurrentlyOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const optimisticRecord: CultePresenceRecord = {
+      ...newPresence,
+      syncStatus: isCurrentlyOffline ? 'pending_offline' : 'synced',
+      offlineQueuedAt: isCurrentlyOffline ? new Date().toISOString() : newPresence.offlineQueuedAt,
+    };
+
+    updateCultePresenceInState(optimisticRecord);
+
+    if (isCurrentlyOffline) {
+      enqueuePendingOfflinePresence(optimisticRecord);
+      return optimisticRecord;
+    }
 
     try {
       const res = await fetch('/api/pastor/cultes-presences', {
@@ -1391,7 +1507,18 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newPresence),
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
+      const savedRecord: CultePresenceRecord = {
+        ...(data?.presence || newPresence),
+        syncStatus: 'synced',
+        syncedAt: new Date().toISOString(),
+      };
+      removePendingOfflinePresenceByIdOrSlot(savedRecord);
+      updateCultePresenceInState(savedRecord);
+
       if (data && data.newMember) {
         setTribeMembers(prev => {
           const exists = prev.some(m => m.id === data.newMember.id);
@@ -1404,12 +1531,21 @@ export default function App() {
         });
       }
       syncAllCommunityData();
+      return savedRecord;
     } catch {
-      // Handled via local optimistic state
+      const pendingRecord: CultePresenceRecord = {
+        ...newPresence,
+        syncStatus: 'pending_offline',
+        offlineQueuedAt: new Date().toISOString(),
+      };
+      enqueuePendingOfflinePresence(pendingRecord);
+      updateCultePresenceInState(pendingRecord);
+      return pendingRecord;
     }
   };
 
   const handleDeleteCultePresence = async (id: string) => {
+    removePendingOfflinePresenceByIdOrSlot(id);
     setCultesPresences(prev => {
       const next = prev.filter(p => p.id !== id);
       try {
@@ -1831,6 +1967,12 @@ export default function App() {
         onRegisterMember={(user, affiliation) => {
           handleRegisterMember(user, affiliation);
           setIsAuthModalOpen(false);
+        }}
+        onActivateDelegation={(del) => {
+          setActiveDelegation(del);
+          try {
+            localStorage.setItem('vases_active_delegation', JSON.stringify(del));
+          } catch {}
         }}
         availableMembers={members}
         tribes={tribes}

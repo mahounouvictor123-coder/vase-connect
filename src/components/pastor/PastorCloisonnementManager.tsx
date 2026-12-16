@@ -71,6 +71,15 @@ const PORTION_PRESETS: {
     icon: Users,
   },
   {
+    type: 'ASSISTANT_PASTEUR',
+    label: 'Assistant Pasteur (AP) — Coiffe les Départements',
+    defaultRole: 'Assistant Pasteur (AP) • Supervision des Départements',
+    defaultOnglets: ['departements', 'accueil', 'presence_culte', 'pastor'],
+    defaultPastorPortions: ['templates', 'presences', 'inbox', 'membres'],
+    description: 'Supervise et coiffe les Responsables de Départements, suit les présences aux cultes et les bilans départementaux.',
+    icon: Shield,
+  },
+  {
     type: 'RESPONSABLE_PRESENCES',
     label: 'Responsable du Pointage des Présences (Culte)',
     defaultRole: 'Responsable du Pointage des Présences au Culte',
@@ -343,6 +352,7 @@ export const PastorCloisonnementManager: React.FC<PastorCloisonnementManagerProp
             className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
           >
             <option value="ALL">Tous les types d'accès</option>
+            <option value="ASSISTANT_PASTEUR">Assistants Pasteurs (AP)</option>
             <option value="MEMBRE">Membres / Fidèles</option>
             <option value="RESPONSABLE_PRESENCES">Pointage Présences Cultes</option>
             <option value="BERGER_FAMILLE">Bergers Familles d'Honneur</option>

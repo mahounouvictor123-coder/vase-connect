@@ -16,6 +16,20 @@ export const INITIAL_PASTOR_DELEGATIONS: PastorDelegation[] = [
     notesPastorales: 'Portion réservée aux fidèles : accès aux activités fraternelles, annonces, requêtes d’aide et familles d’honneur. Accès pastoral strictement verrouillé.',
   },
   {
+    id: 'del-assistant-pasteur',
+    nomBeneficiaire: 'Assistant Pasteur (AP) — Directoire des Départements',
+    telephoneBeneficiaire: '+229 97 11 66 01',
+    titreRole: 'Assistant Pasteur (AP) • Supervision des Départements',
+    typePortion: 'ASSISTANT_PASTEUR',
+    ongletsAutorises: ['departements', 'accueil', 'presence_culte', 'pastor'],
+    portionsPastoralesAutorisees: ['templates', 'presences', 'inbox', 'membres'],
+    entiteAssociee: 'Ensemble des Départements & Ministères (AP)',
+    actif: true,
+    dateCreation: '2026-09-02T08:00:00Z',
+    codeAccesCourt: 'VC-AP-6600',
+    notesPastorales: 'Portion officielle de l’Assistant Pasteur (AP) : coiffe les responsables de départements, suit les présences aux cultes et supervise les rapports départementaux.',
+  },
+  {
     id: 'del-resp-presences',
     nomBeneficiaire: 'Diacre Jean-Paul AHOUANSE (Protocole & Accueil)',
     telephoneBeneficiaire: '+229 97 12 34 56',
@@ -93,8 +107,14 @@ export function getPastorDelegations(): PastorDelegation[] {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw) as PastorDelegation[];
       if (Array.isArray(parsed) && parsed.length > 0) {
+        const apInit = INITIAL_PASTOR_DELEGATIONS.find((d) => d.id === 'del-assistant-pasteur');
+        if (apInit && !parsed.some((d) => d.typePortion === 'ASSISTANT_PASTEUR')) {
+          const merged = [parsed[0], apInit, ...parsed.slice(1)];
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+          return merged;
+        }
         return parsed;
       }
     }
