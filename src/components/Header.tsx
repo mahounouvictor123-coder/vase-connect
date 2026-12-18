@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Logo } from './Logo';
-import { Bell, Sparkles, User, Shield, Check, LogIn, ChevronDown, ArrowLeft, Home, Crown, Users, BookOpen, Share2, Heart, Smartphone, MessageSquare, Images } from 'lucide-react';
-import { UserProfile, Role, AppNotification, PastorDelegation } from '../types';
+import { Bell, Sparkles, Shield, LogIn, ChevronDown, ArrowLeft, Crown, Users, BookOpen, Share2, Heart, Smartphone, MessageSquare, Images, Lock } from 'lucide-react';
+import { UserProfile, AppNotification, PastorDelegation } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface HeaderProps {
@@ -13,12 +13,10 @@ interface HeaderProps {
   onOpenAuth: () => void;
   onSelectTab: (tab: string) => void;
   onSelectNotification?: (notif: AppNotification) => void;
-  onSwitchUser?: (memberId: string) => void;
   onOpenInvite?: () => void;
   onOpenAddToHomeScreen?: () => void;
   onOpenWelcomePortal?: () => void;
   onClearNotifications?: () => void;
-  allMembers?: UserProfile[];
   activeDelegation?: PastorDelegation | null;
 }
 
@@ -31,12 +29,10 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuth,
   onSelectTab,
   onSelectNotification,
-  onSwitchUser = (_memberId: string) => {},
   onOpenInvite,
   onOpenAddToHomeScreen,
   onOpenWelcomePortal,
   onClearNotifications,
-  allMembers = [],
   activeDelegation,
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
@@ -323,33 +319,12 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
                   </div>
 
-                  <div className="py-2 border-b border-slate-100">
-                    <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 px-1">
-                      Changer de profil (Démo rapide)
-                    </p>
-                    <div className="space-y-1 max-h-40 overflow-y-auto">
-                      {allMembers.map(m => (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            onSwitchUser(m.id);
-                            setShowUserMenu(false);
-                          }}
-                          className={`w-full flex items-center justify-between p-1.5 rounded-lg text-left text-xs hover:bg-slate-50 ${
-                            m.id === currentUser.id ? 'bg-amber-50 text-[#0A3D36] font-semibold' : 'text-slate-700'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 truncate">
-                            <img src={m.photoUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
-                            <span className="truncate">{m.firstName} ({m.profession.split(' ')[0]})</span>
-                          </div>
-                          {m.id === currentUser.id && <Check className="w-3.5 h-3.5 text-[#C59A27]" />}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="py-2 px-2 border-b border-slate-100 flex items-center gap-2 text-[11px] text-emerald-800 bg-emerald-50/70 rounded-xl my-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#0A3D36] shrink-0" />
+                    <span className="font-semibold">Profil unique actif et verrouillé</span>
                   </div>
 
-                  <div className="pt-2 flex flex-col gap-1">
+                  <div className="pt-1 flex flex-col gap-1">
                     {currentUser.role === 'PASTEUR' && (
                       <button
                         onClick={() => {
@@ -363,18 +338,6 @@ export const Header: React.FC<HeaderProps> = ({
                           <span>Espace Pasteur & Rapports</span>
                         </div>
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#C59A27] text-slate-950 font-black">CHAIRE</span>
-                      </button>
-                    )}
-                    {onOpenWelcomePortal && (
-                      <button
-                        onClick={() => {
-                          onOpenWelcomePortal();
-                          setShowUserMenu(false);
-                        }}
-                        className="w-full text-left text-xs py-1.5 px-2 rounded-lg bg-amber-50/70 hover:bg-amber-100 text-[#0A3D36] font-bold flex items-center gap-1.5 border border-amber-200/50"
-                      >
-                        <Shield className="w-3.5 h-3.5 text-[#C59A27]" />
-                        <span>Portail Invité / Choix de Statut</span>
                       </button>
                     )}
                     {onOpenInvite && (

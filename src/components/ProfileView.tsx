@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserProfile, ProductItem } from '../types';
-import { Shield, Sparkles, CheckCircle2, Phone, MapPin, Edit3, Lock, Eye, EyeOff, Plus, Trash2, ShoppingBag, LogOut, Award, Briefcase, Download, Smartphone, Share, X, Church, ArrowRight, ExternalLink, Camera, Share2, Globe, Send, MessageSquare } from 'lucide-react';
+import { Shield, Sparkles, CheckCircle2, Phone, MapPin, Edit3, Lock, Eye, EyeOff, Plus, Trash2, ShoppingBag, Award, Briefcase, Download, Smartphone, Share, X, Church, ArrowRight, ExternalLink, Camera, Share2, Globe, Send, MessageSquare } from 'lucide-react';
 import { INFLUENCE_GATES } from '../data/influenceGatesData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PhotoUploader } from './common/PhotoUploader';
@@ -18,7 +18,7 @@ interface ProfileViewProps {
   ) => void;
   onPublishProfile?: (userSnapshot: UserProfile, caption?: string) => void;
   onOpenAuth: () => void;
-  onLogout: () => void;
+  onLogout?: () => void;
   onSelectTab: (tab: string) => void;
   onOpenProfessionalProfile?: () => void;
 }
@@ -261,14 +261,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>{isEditing ? 'Annuler' : 'Modifier'}</span>
-            </button>
-
-            <button
-              onClick={onLogout}
-              className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-              title="Déconnexion"
-            >
-              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>

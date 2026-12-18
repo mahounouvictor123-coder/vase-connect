@@ -719,6 +719,21 @@ export default function App() {
   };
 
   const handleUserLoginSuccess = (user: UserProfile) => {
+    // Verrouillage de profil unique : empêcher de basculer vers un autre profil si déjà connecté
+    let existingUser: UserProfile | null = currentUser;
+    if (!existingUser) {
+      try {
+        const saved = localStorage.getItem('vases_current_user');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.id) existingUser = parsed;
+        }
+      } catch {}
+    }
+    if (existingUser && existingUser.id && existingUser.id !== user.id) {
+      return;
+    }
+
     setCurrentUser(user);
     const fullNameLower = `${user.firstName} ${user.lastName}`.trim().toLowerCase();
     if (user.role === 'MEMBRE' || user.role === 'PASTEUR') {
@@ -758,14 +773,15 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const handleUserLogout = () => {
-    setCurrentUser(null);
-    setActiveDelegation(null);
-    try {
-      localStorage.removeItem('vases_current_user');
-      localStorage.removeItem('vases_active_delegation');
-    } catch {
-      // Ignore
+  const openAuthIfNoProfile = () => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+    }
+  };
+
+  const openWelcomeIfNoProfile = () => {
+    if (!currentUser) {
+      setIsInviteWelcomeModalOpen(true);
     }
   };
 
@@ -854,7 +870,8 @@ export default function App() {
         searchParams.get('ref') !== null ||
         (typeof window !== 'undefined' && window.location.hash.toLowerCase().includes('invite'));
 
-      if (isInviteParam) {
+      const hasLockedProfile = Boolean(localStorage.getItem('vases_current_user'));
+      if (isInviteParam && !hasLockedProfile) {
         setIsInviteWelcomeModalOpen(true);
       }
 
@@ -939,8 +956,10 @@ export default function App() {
           } catch {}
           const firstAuthorized = foundDel.ongletsAutorises[0] || 'accueil';
           setActiveTab(firstAuthorized);
-          // Avant d'entrer directement, présenter l'invitation d'identification :
-          setIsInviteWelcomeModalOpen(true);
+          // Avant d'entrer directement, présenter l'invitation uniquement si aucun profil unique n'est encore verrouillé :
+          if (!localStorage.getItem('vases_current_user')) {
+            setIsInviteWelcomeModalOpen(true);
+          }
         }
       }
 
@@ -1365,16 +1384,6 @@ export default function App() {
 
   const handleClearNotifications = () => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-  };
-
-  const handleSwitchUser = (memberId: string) => {
-    const selected = members.find(m => m.id === memberId);
-    if (selected) {
-      setCurrentUser(selected);
-      try {
-        localStorage.setItem('vases_current_user', JSON.stringify(selected));
-      } catch {}
-    }
   };
 
   const handleSaveGateProfile = (profile: GateMemberProfile, skipCurrentUserSync = false) => {
@@ -1904,10 +1913,10 @@ export default function App() {
         currentUser={currentUser}
         unreadChatCount={unreadChatCount}
         onOpenAssistant={() => handleOpenAssistant()}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenAuth={openAuthIfNoProfile}
         onOpenInvite={() => setIsInviteModalOpen(true)}
         onOpenAddToHomeScreen={() => setShowAddToHomeScreenModal(true)}
-        onOpenWelcomePortal={() => setIsInviteWelcomeModalOpen(true)}
+        onOpenWelcomePortal={openWelcomeIfNoProfile}
         notifications={notifications}
         onSelectNotification={(notif) => {
           setNotifications((prev) =>
@@ -1921,8 +1930,6 @@ export default function App() {
           }
         }}
         onClearNotifications={handleClearNotifications}
-        onSwitchUser={handleSwitchUser}
-        allMembers={members}
         activeDelegation={activeDelegation}
       />
 
@@ -1932,14 +1939,6 @@ export default function App() {
           delegation={activeDelegation}
           activeTab={activeTab}
           onNavigateAuthorizedTab={handleNavigateTab}
-          onExitDelegation={() => {
-            setActiveDelegation(null);
-            try {
-              localStorage.removeItem('vases_active_delegation');
-            } catch {}
-            handleNavigateTab('accueil');
-          }}
-          onOpenWelcomePortal={() => setIsInviteWelcomeModalOpen(true)}
         />
       )}
 
@@ -2301,8 +2300,7 @@ export default function App() {
             products={products}
             onUpdateProfile={handleUpdateProfile}
             onPublishProfile={handlePublishProfilePost}
-            onOpenAuth={() => setIsAuthModalOpen(true)}
-            onLogout={handleUserLogout}
+            onOpenAuth={openAuthIfNoProfile}
             onSelectTab={handleNavigateTab}
             onOpenProfessionalProfile={() => setIsProfessionalProfileModalOpen(true)}
           />
@@ -2409,7 +2407,7 @@ export default function App() {
 
       {/* Phone & Gmail & Pastoral Authentication Modal */}
       <AuthModal
-        isOpen={isAuthModalOpen}
+        isOpen={isAuthModalOpen && !currentUser}
         onClose={() => setIsAuthModalOpen(false)}
         onLoginSuccess={(user) => {
           handleUserLoginSuccess(user);
@@ -2436,12 +2434,12 @@ export default function App() {
         isOpen={isInviteModalOpen}
         onClose={() => setIsInviteModalOpen(false)}
         currentUser={currentUser}
-        onPreviewInvite={() => setIsInviteWelcomeModalOpen(true)}
+        onPreviewInvite={currentUser ? undefined : () => setIsInviteWelcomeModalOpen(true)}
       />
 
       {/* Invite Welcome Modal for Members and Responsables Arriving via Link */}
       <InviteWelcomeModal
-        isOpen={isInviteWelcomeModalOpen}
+        isOpen={isInviteWelcomeModalOpen && !currentUser}
         onClose={() => setIsInviteWelcomeModalOpen(false)}
         initialDelegation={activeDelegation}
         initialTab={inviteWelcomeInitialTab}

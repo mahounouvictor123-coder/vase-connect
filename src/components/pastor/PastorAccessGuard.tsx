@@ -120,47 +120,49 @@ export const PastorAccessGuard: React.FC<PastorAccessGuardProps> = ({
             </div>
           )}
 
-          {/* Formulaire direct de Déverrouillage réservé à la chaire pastorale */}
-          <div className="pt-2 border-t border-slate-100">
-            <form onSubmit={handleVerifyPasscode} className="space-y-3.5 text-left bg-slate-50/80 p-4 rounded-2xl border border-slate-200">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                  <KeyRound className="w-4 h-4 text-[#C59A27]" />
-                  <span>Mot de Passe / Code Pastoral</span>
-                </label>
-                <span className="text-[10px] text-slate-500 font-mono bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                  (Code démo : <strong>7777</strong>)
-                </span>
-              </div>
+          {/* Formulaire de Déverrouillage réservé uniquement si aucun profil membre unique n'est verrouillé */}
+          {!isMember && (
+            <div className="pt-2 border-t border-slate-100">
+              <form onSubmit={handleVerifyPasscode} className="space-y-3.5 text-left bg-slate-50/80 p-4 rounded-2xl border border-slate-200">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-[#C59A27]" />
+                    <span>Mot de Passe / Code Pastoral</span>
+                  </label>
+                  <span className="text-[10px] text-slate-500 font-mono bg-white px-2 py-0.5 rounded-md border border-slate-200">
+                    (Code démo : <strong>7777</strong>)
+                  </span>
+                </div>
 
-              <div className="relative">
-                <input
-                  type="password"
-                  autoFocus
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Saisissez votre code confidentiel (7777)..."
-                  className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 bg-white focus:ring-2 focus:ring-[#0A3D36] focus:outline-hidden shadow-xs"
-                />
-              </div>
+                <div className="relative">
+                  <input
+                    type="password"
+                    autoFocus
+                    value={passcode}
+                    onChange={(e) => setPasscode(e.target.value)}
+                    placeholder="Saisissez votre code confidentiel (7777)..."
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 bg-white focus:ring-2 focus:ring-[#0A3D36] focus:outline-hidden shadow-xs"
+                  />
+                </div>
 
-              {error && (
-                <p className="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl border border-rose-200 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{error}</span>
-                </p>
-              )}
+                {error && (
+                  <p className="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl border border-rose-200 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{error}</span>
+                  </p>
+                )}
 
-              <button
-                type="submit"
-                disabled={isVerifying || !passcode.trim()}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0A3D36] to-[#135E54] hover:from-[#062722] hover:to-[#0A3D36] text-white text-xs font-black flex items-center justify-center gap-2 shadow-md transition-all disabled:opacity-50 hover:scale-101 active:scale-98"
-              >
-                <Crown className="w-4 h-4 text-[#E5B22F]" />
-                <span>{isVerifying ? 'Vérification en cours...' : 'Déverrouiller l\'Espace Pasteur'}</span>
-              </button>
-            </form>
-          </div>
+                <button
+                  type="submit"
+                  disabled={isVerifying || !passcode.trim()}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0A3D36] to-[#135E54] hover:from-[#062722] hover:to-[#0A3D36] text-white text-xs font-black flex items-center justify-center gap-2 shadow-md transition-all disabled:opacity-50 hover:scale-101 active:scale-98"
+                >
+                  <Crown className="w-4 h-4 text-[#E5B22F]" />
+                  <span>{isVerifying ? 'Vérification en cours...' : 'Déverrouiller l\'Espace Pasteur'}</span>
+                </button>
+              </form>
+            </div>
+          )}
 
           {/* Bouton pour les membres : Retour à l'accueil */}
           <div className="pt-2">

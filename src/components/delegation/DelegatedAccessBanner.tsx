@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Crown,
   ChevronRight,
-  LogOut,
 } from 'lucide-react';
 import { PastorDelegation } from '../../types';
 import { AddToHomeScreenModal } from '../common/AddToHomeScreenModal';
@@ -81,18 +80,6 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 shrink-0">
-            {onOpenWelcomePortal && (
-              <button
-                onClick={onOpenWelcomePortal}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all cursor-pointer"
-                title="Revoir mon profil ou changer de statut (Responsable / Membre)"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#E5B22F]" />
-                <span className="hidden sm:inline">Mon Statut</span>
-                <span className="sm:hidden">Statut</span>
-              </button>
-            )}
-
             {/* BOUTON CLÉ : AJOUTER À L'ÉCRAN D'ACCUEIL AVEC LOGO VASES CONNECT */}
             {!isInstalled && (
               <button
@@ -101,16 +88,6 @@ export const DelegatedAccessBanner: React.FC<DelegatedAccessBannerProps> = ({
               >
                 <Smartphone className="w-4 h-4 text-[#062722]" />
                 <span>Installer l'App</span>
-              </button>
-            )}
-
-            {onExitDelegation && (
-              <button
-                onClick={onExitDelegation}
-                title="Quitter la vue cloisonnée"
-                className="p-1.5 rounded-xl text-white/70 hover:text-white hover:bg-white/10 text-xs transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
               </button>
             )}
           </div>
