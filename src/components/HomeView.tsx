@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, ShoppingBag, Users, Briefcase, ArrowRight, CheckCircle2, MessageCircle, Calendar, MapPin, Heart, HeartHandshake, Megaphone, Tag, Store, Award, Church, GraduationCap, Scale, Landmark, Vote, Radio, Sprout, Coins, Truck, Palette, HeartPulse, ShieldAlert, Crown, BookOpen, Share2, MessageSquare, Send, UserCheck, Clock, ExternalLink, X } from 'lucide-react';
+import { Sparkles, ShoppingBag, Users, Briefcase, ArrowRight, CheckCircle2, MessageCircle, Calendar, MapPin, Heart, HeartHandshake, Megaphone, Tag, Store, Award, Church, GraduationCap, Scale, Landmark, Vote, Radio, Sprout, Coins, Truck, Palette, HeartPulse, ShieldAlert, Crown, BookOpen, Share2, MessageSquare, Send, UserCheck, Clock, ExternalLink, X, Images } from 'lucide-react';
 import { UserProfile, ProductItem, OpportunityItem, ChurchEvent, CommunityPost, MemberAd } from '../types';
 import { INITIAL_FAMILLES_HONNEUR } from '../data/famillesHonneurData';
 import { formatRelativeTime } from '../utils/dateUtils';
@@ -33,6 +33,8 @@ interface HomeViewProps {
   onOpenAuth?: () => void;
   onSelectGate?: (gateId: string) => void;
   onSelectTribe?: (tribeId: string) => void;
+  unreadChatCount?: number;
+  galerieCount?: number;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -53,6 +55,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onLikePost,
   onAddComment,
   onOpenAuth,
+  unreadChatCount = 0,
+  galerieCount = 0,
 }) => {
   const nextEvent = events[0];
   const [expandedCommentPostId, setExpandedCommentPostId] = useState<string | null>(null);
@@ -323,6 +327,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div>
             <h3 className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-[#0A3D36]">Annuaire Talents</h3>
             <p className="text-[11px] text-slate-500">{members.length} membres qualifiés</p>
+          </div>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('chat')}
+          className="relative bg-gradient-to-br from-emerald-50 to-white p-4 rounded-3xl border border-emerald-300 hover:border-[#0A3D36] shadow-xs hover:shadow-md transition-all text-left space-y-2 group cursor-pointer"
+        >
+          {unreadChatCount > 0 && (
+            <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-[#A31D24] text-white text-[10px] font-black animate-pulse">
+              {unreadChatCount}
+            </span>
+          )}
+          <div className="w-10 h-10 rounded-2xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center group-hover:scale-110 transition-transform">
+            <MessageSquare className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-1">
+              <h3 className="font-bold text-xs sm:text-sm text-[#0A3D36]">Messagerie Chat</h3>
+            </div>
+            <p className="text-[11px] text-slate-600">Échanger avec tous</p>
+          </div>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('galerie')}
+          className="bg-white p-4 rounded-3xl border border-amber-300 hover:border-[#0A3D36] shadow-xs hover:shadow-md transition-all text-left space-y-2 group cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-2xl bg-amber-50 text-[#0A3D36] flex items-center justify-center group-hover:scale-110 transition-transform">
+            <Images className="w-5 h-5 text-[#C59A27]" />
+          </div>
+          <div>
+            <h3 className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-[#0A3D36]">Vases Galerie</h3>
+            <p className="text-[11px] text-slate-500">
+              {galerieCount > 0 ? `${galerieCount} boîte(s) médias` : 'Photos & Vidéos'}
+            </p>
           </div>
         </button>
 

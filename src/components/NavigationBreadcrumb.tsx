@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Home, ChevronRight, Sparkles, ShoppingBag, Briefcase, Users, Store, Crown, BookOpen, Heart } from 'lucide-react';
+import { ArrowLeft, Home, ChevronRight, Sparkles, ShoppingBag, Briefcase, Users, Store, Crown, BookOpen, Heart, MessageSquare, Images } from 'lucide-react';
 
 interface NavigationBreadcrumbProps {
   activeTab: string;
@@ -47,6 +47,11 @@ const TAB_CONFIG: Record<string, { title: string; category: string; icon?: React
     category: 'Communauté',
     icon: <Users className="w-3.5 h-3.5 text-[#0A3D36]" />,
   },
+  chat: {
+    title: 'Messagerie Fraternelle — Tous les Membres',
+    category: 'Chat & Notifications',
+    icon: <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />,
+  },
   market: {
     title: 'Vases Market & Troc',
     category: 'Boutique Solidaire',
@@ -73,6 +78,11 @@ const TAB_CONFIG: Record<string, { title: string; category: string; icon?: React
   evenements: {
     title: 'Agenda & Événements',
     category: 'Rassemblements',
+  },
+  galerie: {
+    title: 'Vases Galerie — Archives Photos & Vidéos',
+    category: 'Mémoire & Médias',
+    icon: <Images className="w-3.5 h-3.5 text-[#C59A27]" />,
   },
   profil: {
     title: 'Mon Espace Membre & Profil',
@@ -136,6 +146,26 @@ export const NavigationBreadcrumb: React.FC<NavigationBreadcrumbProps> = ({
 
         {/* Right: Quick shortcuts to other main tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar">
+          {activeTab !== 'galerie' && (
+            <button
+              onClick={() => onSelectTab('galerie')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-[#0A3D36] text-[11px] font-bold transition-colors shrink-0 border border-amber-200 cursor-pointer"
+            >
+              <Images className="w-3 h-3 text-[#C59A27]" />
+              <span>Vases Galerie</span>
+            </button>
+          )}
+
+          {activeTab !== 'chat' && (
+            <button
+              onClick={() => onSelectTab('chat')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#0A3D36] text-[11px] font-bold transition-colors shrink-0 border border-emerald-200 cursor-pointer"
+            >
+              <MessageSquare className="w-3 h-3 text-[#0A3D36]" />
+              <span>Messagerie</span>
+            </button>
+          )}
+
           {activeTab !== 'market' && (
             <button
               onClick={() => onSelectTab('market')}

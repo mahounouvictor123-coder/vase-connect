@@ -57,6 +57,7 @@ const PORTION_PRESETS: {
     | 'membres'
     | 'responsables'
     | 'cloisonnement'
+    | 'comptabilite'
   )[];
   description: string;
   icon: any;
@@ -168,7 +169,7 @@ export const PastorCloisonnementManager: React.FC<PastorCloisonnementManagerProp
   const [formNotes, setFormNotes] = useState('');
   const [formOnglets, setFormOnglets] = useState<string[]>(['presence_culte', 'pastor']);
   const [formPastorPortions, setFormPastorPortions] = useState<
-    ('inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement')[]
+    ('inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite')[]
   >(['presences', 'cultes']);
 
   // Modal PWA Install Preview
@@ -723,6 +724,7 @@ export const PastorCloisonnementManager: React.FC<PastorCloisonnementManagerProp
                         { id: 'speciaux', label: 'Rapports Spéciaux' },
                         { id: 'membres', label: 'Annuaire Brebis' },
                         { id: 'inbox', label: 'Boîte Pastorale' },
+                        { id: 'comptabilite', label: 'Service Comptable' },
                       ].map((item) => {
                         const isPortionChecked = formPastorPortions.includes(item.id as any);
                         return (

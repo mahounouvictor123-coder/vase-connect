@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Logo } from './Logo';
-import { Bell, Sparkles, User, Shield, Check, LogIn, ChevronDown, ArrowLeft, Home, Crown, Users, BookOpen, Share2, Heart, Smartphone } from 'lucide-react';
+import { Bell, Sparkles, User, Shield, Check, LogIn, ChevronDown, ArrowLeft, Home, Crown, Users, BookOpen, Share2, Heart, Smartphone, MessageSquare, Images } from 'lucide-react';
 import { UserProfile, Role, AppNotification, PastorDelegation } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -8,9 +8,11 @@ interface HeaderProps {
   activeTab: string;
   currentUser: UserProfile | null;
   notifications: AppNotification[];
+  unreadChatCount?: number;
   onOpenAssistant: () => void;
   onOpenAuth: () => void;
   onSelectTab: (tab: string) => void;
+  onSelectNotification?: (notif: AppNotification) => void;
   onSwitchUser?: (memberId: string) => void;
   onOpenInvite?: () => void;
   onOpenAddToHomeScreen?: () => void;
@@ -24,9 +26,11 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   currentUser,
   notifications,
+  unreadChatCount = 0,
   onOpenAssistant,
   onOpenAuth,
   onSelectTab,
+  onSelectNotification,
   onSwitchUser = (_memberId: string) => {},
   onOpenInvite,
   onOpenAddToHomeScreen,
@@ -64,10 +68,12 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'departements', label: 'Départements' },
     { id: 'portes', label: '12 Portes d\'Influence' },
     { id: 'membres', label: 'Annuaire' },
+    { id: 'chat', label: 'Messagerie 💬' },
     { id: 'market', label: 'Market' },
     { id: 'opportunites', label: 'Emplois' },
     { id: 'ads', label: 'Boutiques' },
     { id: 'evenements', label: 'Événements' },
+    { id: 'galerie', label: 'Vases Galerie' },
   ];
 
   // If delegation is active, filter desktop nav to only authorized tabs
@@ -108,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               key={tab.id}
               onClick={() => onSelectTab(tab.id)}
-              className={`px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              className={`relative px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === tab.id
                   ? tab.id === 'coeur_honneur'
                     ? 'bg-[#541424] text-white shadow-xs'
@@ -117,10 +123,17 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'text-[#0A3D36] bg-amber-50 hover:bg-amber-100/80 border border-[#C59A27]/40'
                   : tab.id === 'coeur_honneur'
                   ? 'text-[#541424] bg-rose-50 hover:bg-rose-100/80 border border-rose-200/60 font-black'
+                  : tab.id === 'chat'
+                  ? 'text-[#0A3D36] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
                   : 'text-slate-600 hover:text-[#0A3D36] hover:bg-slate-100'
               }`}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.id === 'chat' && unreadChatCount > 0 && (
+                <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 rounded-full bg-[#A31D24] text-white text-[9px] font-black leading-none animate-pulse">
+                  {unreadChatCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -174,6 +187,26 @@ export const Header: React.FC<HeaderProps> = ({
             <Sparkles className="w-4 h-4" />
           </button>
 
+          {/* Quick Messagerie Chat Button (Mobile + Desktop) */}
+          <button
+            type="button"
+            onClick={() => onSelectTab('chat')}
+            className={`relative p-2 rounded-xl transition-colors cursor-pointer ${
+              activeTab === 'chat'
+                ? 'bg-[#0A3D36] text-[#E5B22F]'
+                : 'text-slate-600 hover:text-[#0A3D36] hover:bg-slate-100'
+            }`}
+            aria-label="Messagerie entre Membres"
+            title="Messagerie — Discuter avec tous les membres"
+          >
+            <MessageSquare className="w-5 h-5" />
+            {unreadChatCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 bg-[#A31D24] text-white text-[9px] font-black rounded-full flex items-center justify-center animate-pulse border border-white">
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+
           {/* Notifications */}
           <div className="relative">
             <button
@@ -213,15 +246,37 @@ export const Header: React.FC<HeaderProps> = ({
                       key={notif.id}
                       onClick={() => {
                         setShowNotifications(false);
-                        if (notif.linkTab) onSelectTab(notif.linkTab);
+                        if (onSelectNotification) {
+                          onSelectNotification(notif);
+                        } else if (notif.linkTab) {
+                          onSelectTab(notif.linkTab);
+                        }
                       }}
-                      className="p-2 rounded-xl bg-slate-50 hover:bg-[#F8FAF9] border border-slate-100 cursor-pointer text-left transition-colors"
+                      className={`p-2 rounded-xl border cursor-pointer text-left transition-colors flex items-start gap-2.5 ${
+                        notif.read
+                          ? 'bg-slate-50 hover:bg-[#F8FAF9] border-slate-100'
+                          : 'bg-amber-50/70 hover:bg-amber-50 border-amber-200'
+                      }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[#0A3D36]">{notif.title}</span>
-                        <span className="text-[9px] text-slate-400">{notif.timestamp}</span>
+                      {notif.senderPhoto && (
+                        <img
+                          src={notif.senderPhoto}
+                          alt=""
+                          className="w-8 h-8 rounded-full object-cover border border-[#C59A27] shrink-0 mt-0.5"
+                        />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-semibold text-[#0A3D36] truncate">
+                            {!notif.read && (
+                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#A31D24] mr-1 align-middle" />
+                            )}
+                            {notif.title}
+                          </span>
+                          <span className="text-[9px] text-slate-400 shrink-0">{notif.timestamp}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{notif.message}</p>
                       </div>
-                      <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{notif.message}</p>
                     </div>
                   ))}
                 </div>
@@ -362,6 +417,16 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <Users className="w-3.5 h-3.5 text-[#C59A27]" />
                       Familles d'Honneur
+                    </button>
+                    <button
+                      onClick={() => {
+                        onSelectTab('galerie');
+                        setShowUserMenu(false);
+                      }}
+                      className="w-full text-left text-xs py-1.5 px-2 rounded-lg hover:bg-slate-50 text-[#0A3D36] font-bold flex items-center gap-1.5"
+                    >
+                      <Images className="w-3.5 h-3.5 text-[#C59A27]" />
+                      Vases Galerie (Photos & Vidéos)
                     </button>
                     <button
                       onClick={() => {

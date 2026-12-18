@@ -1,12 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Filter, MessageCircle, Phone, CheckCircle2, User, MapPin, Briefcase, Sparkles, ExternalLink, ShieldCheck, X, ArrowLeft } from 'lucide-react';
+import { Search, Filter, MessageCircle, MessageSquare, Phone, CheckCircle2, User, MapPin, Briefcase, Sparkles, ExternalLink, ShieldCheck, X, ArrowLeft } from 'lucide-react';
 import { UserProfile, ProductItem } from '../types';
+import { MemberChatPanel } from './chat/MemberChatPanel';
 
 interface MembersDirectoryViewProps {
   members: UserProfile[];
   products: ProductItem[];
+  currentUser?: UserProfile | null;
   onSelectMember: (member: UserProfile) => void;
   onOpenAssistantWithPrompt: (prompt: string) => void;
+  onOpenChatHub?: () => void;
+  onOpenAuth?: () => void;
   onBackToHome?: () => void;
 }
 
@@ -24,14 +28,18 @@ const CATEGORY_FILTERS = [
 export const MembersDirectoryView: React.FC<MembersDirectoryViewProps> = ({
   members,
   products,
+  currentUser = null,
   onSelectMember,
   onOpenAssistantWithPrompt,
+  onOpenChatHub,
+  onOpenAuth,
   onBackToHome,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedDepartment, setSelectedDepartment] = useState('ALL');
   const [selectedMemberModal, setSelectedMemberModal] = useState<UserProfile | null>(null);
+  const [memberModalTab, setMemberModalTab] = useState<'PROFIL' | 'CHAT'>('PROFIL');
 
   // Departments list from members
   const departments = useMemo(() => {
@@ -120,14 +128,26 @@ export const MembersDirectoryView: React.FC<MembersDirectoryViewProps> = ({
           </p>
         </div>
 
-        {/* Quick link to AI Assistant */}
-        <button
-          onClick={() => onOpenAssistantWithPrompt("Trouve-moi un membre pour m'aider")}
-          className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#0A3D36] to-[#135E54] text-white text-xs font-bold rounded-2xl shadow-sm border border-[#C59A27]/40 hover:opacity-95 shrink-0 active:scale-95 transition-all"
-        >
-          <Sparkles className="w-4 h-4 text-[#E5B22F]" />
-          <span>Trouver un profil avec l'Assistant IA</span>
-        </button>
+        {/* Quick links to Messagerie & AI Assistant */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenChatHub && (
+            <button
+              type="button"
+              onClick={onOpenChatHub}
+              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-[#0A3D36] text-xs font-black rounded-2xl border border-emerald-200 shadow-xs active:scale-95 transition-all cursor-pointer"
+            >
+              <MessageSquare className="w-4 h-4 text-[#0A3D36]" />
+              <span>Messagerie (Tous les membres)</span>
+            </button>
+          )}
+          <button
+            onClick={() => onOpenAssistantWithPrompt("Trouve-moi un membre pour m'aider")}
+            className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#0A3D36] to-[#135E54] text-white text-xs font-bold rounded-2xl shadow-sm border border-[#C59A27]/40 hover:opacity-95 active:scale-95 transition-all cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 text-[#E5B22F]" />
+            <span>Trouver un profil avec l'Assistant IA</span>
+          </button>
+        </div>
       </div>
 
       {/* Search & Filters Controls */}
@@ -242,23 +262,39 @@ export const MembersDirectoryView: React.FC<MembersDirectoryViewProps> = ({
             </div>
 
             {/* Bottom Actions */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
               <button
-                onClick={() => setSelectedMemberModal(member)}
-                className="text-xs font-semibold text-[#0A3D36] hover:text-[#0D473E] flex items-center gap-1"
+                type="button"
+                onClick={() => {
+                  setMemberModalTab('PROFIL');
+                  setSelectedMemberModal(member);
+                }}
+                className="text-xs font-semibold text-[#0A3D36] hover:text-[#0D473E] flex items-center gap-1 cursor-pointer"
               >
                 <span>Fiche complète</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
 
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMemberModalTab('CHAT');
+                    setSelectedMemberModal(member);
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#135E54] text-white text-xs font-bold transition-colors shadow-2xs active:scale-95 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />
+                  <span>Chat</span>
+                </button>
                 {member.whatsappNumber && (
                   <button
                     onClick={() => handleWhatsApp(member.whatsappNumber, member.firstName)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-2xs active:scale-95"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-2xs active:scale-95"
+                    title="Ouvrir WhatsApp"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
+                    <span className="hidden sm:inline">WhatsApp</span>
                   </button>
                 )}
                 {member.phonePublic && (
@@ -320,80 +356,131 @@ export const MembersDirectoryView: React.FC<MembersDirectoryViewProps> = ({
               </div>
 
               <button
+                type="button"
                 onClick={() => setSelectedMemberModal(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-full bg-slate-100"
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-full bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Profile Completion & Availability */}
-            <div className="grid grid-cols-2 gap-2 bg-[#F8FAF9] p-3 rounded-2xl border border-slate-100 text-xs">
-              <div>
-                <span className="text-slate-400 text-[10px] block">Statut</span>
-                <span className="font-bold text-emerald-700">✓ {selectedMemberModal.status}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] block">Référencement IA</span>
-                <span className="font-bold text-[#C59A27]">{selectedMemberModal.completionScore}% complété</span>
-              </div>
-            </div>
-
-            {/* Bio */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Présentation</h4>
-              <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl">
-                {selectedMemberModal.bio}
-              </p>
-            </div>
-
-            {/* Compétences */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Compétences maîtrisées</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {selectedMemberModal.skills.map((s, idx) => (
-                  <span
-                    key={idx}
-                    className="px-2.5 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-[#0A3D36] border border-emerald-200"
-                  >
-                    {s}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Activités */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Activités & Services proposés</h4>
-              <ul className="space-y-1 text-xs text-slate-700">
-                {selectedMemberModal.activities.map((act, idx) => (
-                  <li key={idx} className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#C59A27]" />
-                    <span>{act}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Contact Actions */}
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+            {/* Profile vs Chat Tabs */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100">
               <button
-                onClick={() => setSelectedMemberModal(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                type="button"
+                onClick={() => setMemberModalTab('PROFIL')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberModalTab === 'PROFIL'
+                    ? 'bg-white text-[#0A3D36] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                Fermer
+                <User className="w-3.5 h-3.5" />
+                <span>Profil & Talents</span>
               </button>
-
-              {selectedMemberModal.whatsappNumber && (
-                <button
-                  onClick={() => handleWhatsApp(selectedMemberModal.whatsappNumber, selectedMemberModal.firstName)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Contacter sur WhatsApp</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setMemberModalTab('CHAT')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberModalTab === 'CHAT'
+                    ? 'bg-[#0A3D36] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />
+                <span>Espace Chat</span>
+              </button>
             </div>
+
+            {memberModalTab === 'CHAT' ? (
+              <MemberChatPanel
+                currentUser={currentUser}
+                targetMember={selectedMemberModal}
+                onOpenAuth={onOpenAuth}
+                compact
+              />
+            ) : (
+              <>
+                {/* Profile Completion & Availability */}
+                <div className="grid grid-cols-2 gap-2 bg-[#F8FAF9] p-3 rounded-2xl border border-slate-100 text-xs">
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Statut</span>
+                    <span className="font-bold text-emerald-700">✓ {selectedMemberModal.status}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Référencement IA</span>
+                    <span className="font-bold text-[#C59A27]">{selectedMemberModal.completionScore}% complété</span>
+                  </div>
+                </div>
+
+                {/* Bio */}
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Présentation</h4>
+                  <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl">
+                    {selectedMemberModal.bio}
+                  </p>
+                </div>
+
+                {/* Compétences */}
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Compétences maîtrisées</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedMemberModal.skills.map((s, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-[#0A3D36] border border-emerald-200"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Activités */}
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Activités & Services proposés</h4>
+                  <ul className="space-y-1 text-xs text-slate-700">
+                    {selectedMemberModal.activities.map((act, idx) => (
+                      <li key={idx} className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#C59A27]" />
+                        <span>{act}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Contact Actions */}
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberModal(null)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMemberModalTab('CHAT')}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A3D36] hover:bg-[#135E54] text-white text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Écrire dans le chat</span>
+                  </button>
+
+                  {selectedMemberModal.whatsappNumber && (
+                    <button
+                      type="button"
+                      onClick={() => handleWhatsApp(selectedMemberModal.whatsappNumber, selectedMemberModal.firstName)}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp direct</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -1,13 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserProfile, ProductItem } from '../types';
-import { Shield, Sparkles, CheckCircle2, Phone, MapPin, Edit3, Lock, Eye, EyeOff, Plus, Trash2, ShoppingBag, LogOut, Award, Briefcase, Download, Smartphone, Share, X, Church, ArrowRight, ExternalLink, Camera, Share2, Globe, Send } from 'lucide-react';
+import { Shield, Sparkles, CheckCircle2, Phone, MapPin, Edit3, Lock, Eye, EyeOff, Plus, Trash2, ShoppingBag, LogOut, Award, Briefcase, Download, Smartphone, Share, X, Church, ArrowRight, ExternalLink, Camera, Share2, Globe, Send, MessageSquare } from 'lucide-react';
 import { INFLUENCE_GATES } from '../data/influenceGatesData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PhotoUploader } from './common/PhotoUploader';
 import { compressImageFile } from '../utils/imageUpload';
+import { MemberChatPanel } from './chat/MemberChatPanel';
+import { useMemberChat } from '../utils/memberChatClient';
 
 interface ProfileViewProps {
   currentUser: UserProfile | null;
+  members?: UserProfile[];
   products: ProductItem[];
   onUpdateProfile: (
     updated: Partial<UserProfile>,
@@ -22,6 +25,7 @@ interface ProfileViewProps {
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   currentUser,
+  members = [],
   products,
   onUpdateProfile,
   onPublishProfile,
@@ -48,9 +52,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [publishSuccess, setPublishSuccess] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const quickPhotoInputRef = useRef<HTMLInputElement>(null);
+  const chatSectionRef = useRef<HTMLDivElement>(null);
 
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const { isInstallable, isInstalled, isInIframe, isInAppBrowser, isInstalling, install } = usePWAInstall();
+  const { messages: chatMessages } = useMemberChat(currentUser);
+  const unreadMessagesCount = currentUser
+    ? chatMessages.filter((m) => m.recipientId === currentUser.id && !m.readAt).length
+    : 0;
 
   useEffect(() => {
     if (currentUser) {
@@ -210,6 +219,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => chatSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-[#0A3D36] border border-emerald-200 text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-[#0A3D36]" />
+              <span>Messagerie</span>
+              {unreadMessagesCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#A31D24] text-white text-[10px] font-black leading-none">
+                  {unreadMessagesCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -738,6 +761,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Espace Chat & Messagerie entre Membres */}
+      <div
+        ref={chatSectionRef}
+        className="bg-white rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center shadow-xs shrink-0">
+              <MessageSquare className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-black text-[#0A3D36]">
+                Espace Chat &amp; Messagerie entre Membres
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Échangez directement avec vos frères et sœurs ou poussez un message sur leur WhatsApp sans quitter la plateforme.
+              </p>
+            </div>
+          </div>
+          {unreadMessagesCount > 0 && (
+            <span className="px-3 py-1 rounded-full bg-[#A31D24] text-white text-[11px] font-bold self-start sm:self-auto">
+              {unreadMessagesCount} message{unreadMessagesCount > 1 ? 's' : ''} non lu{unreadMessagesCount > 1 ? 's' : ''}
+            </span>
+          )}
+        </div>
+
+        <MemberChatPanel
+          currentUser={currentUser}
+          members={members}
+          onOpenAuth={onOpenAuth}
+        />
+      </div>
 
       {/* Installation Guide Modal */}
       {showInstallGuide && (

@@ -468,6 +468,8 @@ export interface AppNotification {
   timestamp: string;
   read: boolean;
   linkTab?: string;
+  senderId?: string;
+  senderPhoto?: string;
 }
 
 export type NotificationItem = AppNotification;
@@ -701,6 +703,7 @@ export interface PastorDelegation {
     | 'membres'
     | 'responsables'
     | 'cloisonnement'
+    | 'comptabilite'
   )[];
   entiteAssociee?: string;
   actif: boolean;
@@ -709,5 +712,80 @@ export interface PastorDelegation {
   notesPastorales?: string;
 }
 
+export interface MemberChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderPhoto?: string;
+  senderPhone?: string;
+  recipientId: string;
+  recipientName: string;
+  recipientPhoto?: string;
+  recipientPhone?: string;
+  content: string;
+  createdAt: string;
+  readAt?: string;
+  pushedToWhatsApp?: boolean;
+  pushedToWhatsAppAt?: string;
+  whatsAppDeliveryMode?: 'API_DIRECT' | 'QUEUED_OUTBOX';
+  whatsAppTargetPhone?: string;
+}
+
+export interface GalerieMediaItem {
+  id: string;
+  type: 'IMAGE' | 'VIDEO';
+  url: string;
+  storedFileName?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes?: number;
+  title?: string;
+  createdAt: string;
+}
+
+export interface GalerieEvenement {
+  id: string;
+  titre: string;
+  date: string;
+  description?: string;
+  lieu?: string;
+  categorie?: string;
+  coverUrl?: string;
+  media: GalerieMediaItem[];
+  createdBy?: string;
+  createdByPhoto?: string;
+  createdAt: string;
+}
+
+export type ComptabiliteNature = 'RECETTE' | 'DEPENSE';
+
+export type ComptabiliteCategorie =
+  | 'DIME'
+  | 'OFFRANDE'
+  | 'DON'
+  | 'ACTION_GRACE'
+  | 'AUTRE_RECETTE'
+  | 'DEPENSE_FONCTIONNEMENT'
+  | 'DEPENSE_EVENEMENT'
+  | 'DEPENSE_SOCIAL'
+  | 'DEPENSE_MATERIEL'
+  | 'AUTRE_DEPENSE';
+
+export interface ComptabiliteTransaction {
+  id: string;
+  date: string; // Format YYYY-MM-DD
+  nature: ComptabiliteNature;
+  categorie: ComptabiliteCategorie;
+  libelle: string;
+  montant: number;
+  devise: string;
+  modePaiement: 'ESPECES' | 'MOBILE_MONEY' | 'VIREMENT' | 'CHEQUE' | 'AUTRE';
+  culteOuOrigine?: string;
+  membreOuBeneficiaire?: string;
+  notes?: string;
+  enregistrePar: string;
+  createdAt: string;
+}
 
 

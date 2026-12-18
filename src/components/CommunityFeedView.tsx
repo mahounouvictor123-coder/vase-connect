@@ -36,6 +36,7 @@ interface CommunityFeedViewProps {
     }
   ) => void;
   onSelectMember?: (member: UserProfile) => void;
+  onOpenMemberChat?: (member: UserProfile) => void;
   onOpenAuth: () => void;
   onOpenProfessionalProfile?: () => void;
   onOpenAssistantWithPrompt: (prompt: string) => void;
@@ -50,6 +51,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   onLikePost,
   onAddComment,
   onSelectMember,
+  onOpenMemberChat,
   onOpenAuth,
   onOpenProfessionalProfile,
   onOpenAssistantWithPrompt,
@@ -418,6 +420,16 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Voir la fiche complète</span>
+                      </button>
+                    )}
+                    {(onOpenMemberChat || onSelectMember) && (
+                      <button
+                        type="button"
+                        onClick={() => (onOpenMemberChat ? onOpenMemberChat(memberObj) : onSelectMember?.(memberObj))}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#135E54] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />
+                        <span>Écrire dans le chat</span>
                       </button>
                     )}
                     {post.phonePublic && post.authorWhatsapp && (

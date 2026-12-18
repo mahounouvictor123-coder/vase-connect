@@ -1,5 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { X, ShieldCheck, MessageCircle, Phone, MapPin } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { X, ShieldCheck, MessageCircle, MessageSquare, Phone, MapPin, User } from 'lucide-react';
+import { MemberChatPanel } from './components/chat/MemberChatPanel';
+import { MessagesHubView } from './components/chat/MessagesHubView';
+import {
+  memberChatClient,
+  playSoftNotificationTone,
+  useMemberChat,
+} from './utils/memberChatClient';
 import { Header } from './components/Header';
 import { MobileNav } from './components/MobileNav';
 import { NavigationBreadcrumb } from './components/NavigationBreadcrumb';
@@ -13,6 +20,7 @@ import { MemberAdsView } from './components/MemberAdsView';
 import { CommunityFeedView } from './components/CommunityFeedView';
 import { DepartmentsView } from './components/DepartmentsView';
 import { EventsView } from './components/EventsView';
+import { VasesGalerieView } from './components/galerie/VasesGalerieView';
 import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
@@ -91,6 +99,11 @@ import {
   DepartmentMember,
   CoeurCampagneAide,
   CoeurDemandeAide,
+  MemberChatMessage,
+  AppNotification,
+  GalerieEvenement,
+  GalerieMediaItem,
+  ComptabiliteTransaction,
 } from './types';
 
 export default function App() {
@@ -190,6 +203,16 @@ export default function App() {
   const [rapportTemplates, setRapportTemplates] = useState<RapportTemplate[]>(INITIAL_RAPPORT_TEMPLATES);
   const [rapports, setRapports] = useState<RapportSoumis[]>(INITIAL_RAPPORTS_SOUMIS);
   const [rapportsSpeciaux, setRapportsSpeciaux] = useState<RapportSpecial[]>(INITIAL_RAPPORTS_SPECIAUX);
+  const [comptabiliteTransactions, setComptabiliteTransactions] = useState<ComptabiliteTransaction[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_pastor_comptabilite');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
   const [targetRapportFormId, setTargetRapportFormId] = useState<string | undefined>(undefined);
   const [assistantPrompt, setAssistantPrompt] = useState<string | undefined>(undefined);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -251,6 +274,93 @@ export default function App() {
   });
   const [showAddToHomeScreenModal, setShowAddToHomeScreenModal] = useState<boolean>(false);
   const [selectedMemberPreview, setSelectedMemberPreview] = useState<UserProfile | null>(null);
+  const [memberPreviewTab, setMemberPreviewTab] = useState<'PROFIL' | 'CHAT'>('PROFIL');
+  const [chatTargetPeerId, setChatTargetPeerId] = useState<string | null>(null);
+  const [incomingChatToast, setIncomingChatToast] = useState<MemberChatMessage | null>(null);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [galerieEvenements, setGalerieEvenements] = useState<GalerieEvenement[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_galerie_events');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const { unreadCount: unreadChatCount } = useMemberChat(currentUser);
+
+  // Écouter en direct les nouveaux messages reçus pour alerter le destinataire
+  useEffect(() => {
+    const unsub = memberChatClient.subscribeIncoming((incomingMsg) => {
+      if (!currentUser || incomingMsg.recipientId !== currentUser.id) return;
+
+      const notifId = `notif-chat-${incomingMsg.id}`;
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === notifId)) return prev;
+        const newNotif: AppNotification = {
+          id: notifId,
+          title: `Nouveau message de ${incomingMsg.senderName}`,
+          message: incomingMsg.content,
+          type: 'MESSAGE',
+          timestamp: 'À l’instant',
+          read: false,
+          linkTab: 'chat',
+          senderId: incomingMsg.senderId,
+          senderPhoto: incomingMsg.senderPhoto,
+        };
+        return [newNotif, ...prev].slice(0, 30);
+      });
+
+      setIncomingChatToast(incomingMsg);
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+      toastTimeoutRef.current = setTimeout(() => {
+        setIncomingChatToast(null);
+      }, 7500);
+
+      playSoftNotificationTone();
+
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted' &&
+        document.hidden
+      ) {
+        try {
+          new Notification(`Vases Connect • ${incomingMsg.senderName}`, {
+            body: incomingMsg.content,
+            icon: incomingMsg.senderPhoto || '/pwa-192x192.png',
+          });
+        } catch {}
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [currentUser?.id]);
+
+  // Afficher le nombre de messages non lus dans le titre du navigateur
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title =
+        unreadChatCount > 0
+          ? `(${unreadChatCount}) Vases Connect — Vases d'Honneur`
+          : "Vases Connect — Vases d'Honneur";
+    }
+  }, [unreadChatCount]);
+
+  const handleConversationRead = useCallback((peerId: string) => {
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.type === 'MESSAGE' && n.senderId === peerId && !n.read
+          ? { ...n, read: true }
+          : n
+      )
+    );
+  }, []);
 
   const handleAddCoeurDemande = (newDemande: CoeurDemandeAide) => {
     setCoeurDemandes(prev => {
@@ -452,9 +562,86 @@ export default function App() {
           localStorage.setItem('vases_community_posts', JSON.stringify(hydratedPosts));
         } catch {}
       }
+      if (data.galerieEvenements && Array.isArray(data.galerieEvenements)) {
+        setGalerieEvenements(data.galerieEvenements);
+        try {
+          localStorage.setItem('vases_galerie_events', JSON.stringify(data.galerieEvenements));
+        } catch {}
+      }
     } catch {
       // Ignoré en arrière-plan (ex: mode hors ligne)
     }
+  };
+
+  const handleSaveGalerieEvenement = (evt: GalerieEvenement) => {
+    setGalerieEvenements((prev) => {
+      const exists = prev.some((e) => e.id === evt.id);
+      const next = exists ? prev.map((e) => (e.id === evt.id ? evt : e)) : [evt, ...prev];
+      try {
+        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleAppendGalerieMedia = (
+    eventId: string,
+    newMedia: GalerieMediaItem[],
+    updatedEvent?: GalerieEvenement
+  ) => {
+    setGalerieEvenements((prev) => {
+      const next = prev.map((e) => {
+        if (e.id !== eventId) return e;
+        if (updatedEvent) return updatedEvent;
+        const merged = [...e.media];
+        newMedia.forEach((m) => {
+          if (!merged.some((x) => x.id === m.id)) merged.push(m);
+        });
+        return {
+          ...e,
+          media: merged,
+          coverUrl: e.coverUrl || merged.find((m) => m.type === 'IMAGE')?.url || merged[0]?.url,
+        };
+      });
+      try {
+        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleDeleteGalerieMedia = (eventId: string, mediaId: string) => {
+    setGalerieEvenements((prev) => {
+      const next = prev.map((e) => {
+        if (e.id !== eventId) return e;
+        const remaining = e.media.filter((m) => m.id !== mediaId);
+        return {
+          ...e,
+          media: remaining,
+          coverUrl: remaining.find((m) => m.type === 'IMAGE')?.url || remaining[0]?.url,
+        };
+      });
+      try {
+        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    fetch(`/api/galerie/${encodeURIComponent(eventId)}/media/${encodeURIComponent(mediaId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  };
+
+  const handleDeleteGalerieEvenement = (eventId: string) => {
+    setGalerieEvenements((prev) => {
+      const next = prev.filter((e) => e.id !== eventId);
+      try {
+        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    fetch(`/api/galerie/${encodeURIComponent(eventId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
   };
 
   const handleAddDepartment = (newDept: DepartmentItem) => {
@@ -825,7 +1012,7 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Fetch live Pastor Data (cultes, templates, rapports, speciaux)
+    // Fetch live Pastor Data (cultes, templates, rapports, speciaux, comptabilite)
     fetch('/api/pastor/data')
       .then(res => res.json())
       .then(data => {
@@ -834,6 +1021,12 @@ export default function App() {
           if (Array.isArray(data.templates) && data.templates.length > 0) setRapportTemplates(data.templates);
           if (Array.isArray(data.rapports) && data.rapports.length > 0) setRapports(data.rapports);
           if (Array.isArray(data.rapportsSpeciaux) && data.rapportsSpeciaux.length > 0) setRapportsSpeciaux(data.rapportsSpeciaux);
+          if (Array.isArray(data.comptabiliteTransactions)) {
+            setComptabiliteTransactions(data.comptabiliteTransactions);
+            try {
+              localStorage.setItem('vases_pastor_comptabilite', JSON.stringify(data.comptabiliteTransactions));
+            } catch {}
+          }
         }
       })
       .catch(() => {});
@@ -1561,6 +1754,56 @@ export default function App() {
     } catch {}
   };
 
+  const handleSaveComptabiliteTransaction = async (
+    tx: ComptabiliteTransaction,
+    isEdit?: boolean
+  ) => {
+    setComptabiliteTransactions((prev) => {
+      const exists = prev.some((t) => t.id === tx.id);
+      const next = exists ? prev.map((t) => (t.id === tx.id ? tx : t)) : [tx, ...prev];
+      try {
+        localStorage.setItem('vases_pastor_comptabilite', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    const url = isEdit
+      ? `/api/pastor/comptabilite/${encodeURIComponent(tx.id)}`
+      : '/api/pastor/comptabilite';
+    const res = await fetch(url, {
+      method: isEdit ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tx),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.transaction) {
+        setComptabiliteTransactions((prev) => {
+          const next = prev.map((t) => (t.id === data.transaction.id ? data.transaction : t));
+          try {
+            localStorage.setItem('vases_pastor_comptabilite', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleDeleteComptabiliteTransaction = async (id: string) => {
+    setComptabiliteTransactions((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      try {
+        localStorage.setItem('vases_pastor_comptabilite', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    try {
+      await fetch(`/api/pastor/comptabilite/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    } catch {}
+  };
+
   return (
     <div className="min-h-screen bg-[#F4F7F6] text-slate-900 flex flex-col antialiased selection:bg-[#C59A27] selection:text-white">
       {/* Top Header */}
@@ -1568,12 +1811,24 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleNavigateTab}
         currentUser={currentUser}
+        unreadChatCount={unreadChatCount}
         onOpenAssistant={() => handleOpenAssistant()}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenInvite={() => setIsInviteModalOpen(true)}
         onOpenAddToHomeScreen={() => setShowAddToHomeScreenModal(true)}
         onOpenWelcomePortal={() => setIsInviteWelcomeModalOpen(true)}
         notifications={notifications}
+        onSelectNotification={(notif) => {
+          setNotifications((prev) =>
+            prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+          );
+          if (notif.type === 'MESSAGE' && notif.senderId) {
+            setChatTargetPeerId(notif.senderId);
+            handleNavigateTab('chat');
+          } else if (notif.linkTab) {
+            handleNavigateTab(notif.linkTab);
+          }
+        }}
         onClearNotifications={handleClearNotifications}
         onSwitchUser={handleSwitchUser}
         allMembers={members}
@@ -1687,6 +1942,8 @@ export default function App() {
                 onLikePost={handleLikePost}
                 onAddComment={handleAddComment}
                 onOpenAuth={() => setIsAuthModalOpen(true)}
+                unreadChatCount={unreadChatCount}
+                galerieCount={galerieEvenements.length}
               />
             )}
 
@@ -1705,6 +1962,7 @@ export default function App() {
                   allMembers={members}
                   departments={departments}
                   familleInscriptions={familleInscriptions}
+                  comptabiliteTransactions={comptabiliteTransactions}
                   initialRapportFormId={targetRapportFormId}
                   initialPastorTab={activeDelegation?.portionsPastoralesAutorisees?.[0] || 'inbox'}
                   onOpenInvite={() => setIsInviteModalOpen(true)}
@@ -1719,6 +1977,8 @@ export default function App() {
                   onAddRapportSpecial={handleAddRapportSpecial}
                   onAddPresence={handleAddCultePresence}
                   onDeletePresence={handleDeleteCultePresence}
+                  onSaveComptabiliteTransaction={handleSaveComptabiliteTransaction}
+                  onDeleteComptabiliteTransaction={handleDeleteComptabiliteTransaction}
                   onOpenPublicLink={(date, culte) => {
                     setPresenceParamDate(date);
                     setPresenceParamCulte(culte);
@@ -1826,8 +2086,25 @@ export default function App() {
           <MembersDirectoryView
             members={members}
             products={products}
-            onSelectMember={() => {}}
+            currentUser={currentUser}
+            onSelectMember={(member) => {
+              setMemberPreviewTab('PROFIL');
+              setSelectedMemberPreview(member);
+            }}
             onOpenAssistantWithPrompt={handleOpenAssistant}
+            onOpenChatHub={() => handleNavigateTab('chat')}
+            onOpenAuth={() => setIsAuthModalOpen(true)}
+            onBackToHome={() => handleNavigateTab('accueil')}
+          />
+        )}
+
+        {activeTab === 'chat' && (
+          <MessagesHubView
+            currentUser={currentUser}
+            members={members}
+            initialSelectedPeerId={chatTargetPeerId}
+            onConversationRead={handleConversationRead}
+            onOpenAuth={() => setIsAuthModalOpen(true)}
             onBackToHome={() => handleNavigateTab('accueil')}
           />
         )}
@@ -1872,7 +2149,14 @@ export default function App() {
             onAddPost={handleAddPost}
             onLikePost={handleLikePost}
             onAddComment={handleAddComment}
-            onSelectMember={(member) => setSelectedMemberPreview(member)}
+            onSelectMember={(member) => {
+              setMemberPreviewTab('PROFIL');
+              setSelectedMemberPreview(member);
+            }}
+            onOpenMemberChat={(member) => {
+              setMemberPreviewTab('CHAT');
+              setSelectedMemberPreview(member);
+            }}
             onOpenAuth={() => setIsAuthModalOpen(true)}
             onOpenProfessionalProfile={() => setIsProfessionalProfileModalOpen(true)}
             onOpenAssistantWithPrompt={handleOpenAssistant}
@@ -1900,12 +2184,26 @@ export default function App() {
           <EventsView
             events={MOCK_EVENTS}
             onBackToHome={() => handleNavigateTab('accueil')}
+            onOpenGalerie={() => handleNavigateTab('galerie')}
+          />
+        )}
+
+        {activeTab === 'galerie' && (
+          <VasesGalerieView
+            evenements={galerieEvenements}
+            currentUser={currentUser}
+            onSaveEvenement={handleSaveGalerieEvenement}
+            onAppendMediaToEvenement={handleAppendGalerieMedia}
+            onDeleteMediaFromEvenement={handleDeleteGalerieMedia}
+            onDeleteEvenement={handleDeleteGalerieEvenement}
+            onBackToHome={() => handleNavigateTab('accueil')}
           />
         )}
 
         {activeTab === 'profil' && (
           <ProfileView
             currentUser={currentUser}
+            members={members}
             products={products}
             onUpdateProfile={handleUpdateProfile}
             onPublishProfile={handlePublishProfilePost}
@@ -1944,6 +2242,65 @@ export default function App() {
         activeDelegation={activeDelegation}
         currentUser={currentUser}
       />
+
+      {/* Floating Incoming Chat Notification Toast */}
+      {incomingChatToast && (
+        <div className="fixed bottom-20 md:bottom-5 right-3 sm:right-5 z-50 max-w-sm w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl border-2 border-[#C59A27] p-3.5 animate-in fade-in slide-in-from-bottom-4">
+          <div className="flex items-start gap-3">
+            <img
+              src={
+                incomingChatToast.senderPhoto ||
+                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'
+              }
+              alt={incomingChatToast.senderName}
+              className="w-11 h-11 rounded-2xl object-cover border-2 border-[#0A3D36] shrink-0"
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#C59A27] flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                  Nouveau message reçu
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIncomingChatToast(null)}
+                  className="text-slate-400 hover:text-slate-700 p-0.5 rounded-full cursor-pointer"
+                  aria-label="Fermer la notification"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs font-black text-[#0A3D36] truncate mt-0.5">
+                {incomingChatToast.senderName}
+              </p>
+              <p className="text-xs text-slate-600 line-clamp-2 mt-0.5">
+                {incomingChatToast.content}
+              </p>
+              <div className="flex items-center gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatTargetPeerId(incomingChatToast.senderId);
+                    handleNavigateTab('chat');
+                    setIncomingChatToast(null);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#0A3D36] hover:bg-[#135E54] text-white text-[11px] font-black flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />
+                  <span>Ouvrir et répondre</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIncomingChatToast(null)}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  Plus tard
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PWA Offline & Installation Banner */}
       <PWAInstallPrompt />
@@ -2070,79 +2427,137 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setSelectedMemberPreview(null)}
+                onClick={() => {
+                  setSelectedMemberPreview(null);
+                  setMemberPreviewTab('PROFIL');
+                }}
                 className="text-slate-400 hover:text-slate-600 p-2 rounded-full bg-slate-100 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {selectedMemberPreview.bio && (
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  Présentation
-                </h4>
-                <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl">
-                  {selectedMemberPreview.bio}
-                </p>
-              </div>
-            )}
-
-            {selectedMemberPreview.skills && selectedMemberPreview.skills.length > 0 && (
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Compétences
-                </h4>
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedMemberPreview.skills.map((s, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2.5 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-[#0A3D36] border border-emerald-200"
-                    >
-                      {s}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+            {/* Profile vs Member Chat Tabs */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100">
               <button
                 type="button"
-                onClick={() => setSelectedMemberPreview(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                onClick={() => setMemberPreviewTab('PROFIL')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberPreviewTab === 'PROFIL'
+                    ? 'bg-white text-[#0A3D36] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                Fermer
+                <User className="w-3.5 h-3.5" />
+                <span>Profil &amp; Compétences</span>
               </button>
-
-              {selectedMemberPreview.phonePublic &&
-                (selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone) && (
-                  <>
-                    <a
-                      href={`tel:${selectedMemberPreview.phone || selectedMemberPreview.whatsappNumber}`}
-                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Appeler</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const raw = selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone;
-                        const cleanPhone = raw.replace(/[^0-9]/g, '');
-                        const msg = encodeURIComponent(
-                          `Bonjour ${selectedMemberPreview.firstName}, j'ai découvert votre profil sur Vases Connect.`
-                        );
-                        window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
-                      }}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      <span>WhatsApp</span>
-                    </button>
-                  </>
-                )}
+              <button
+                type="button"
+                onClick={() => setMemberPreviewTab('CHAT')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberPreviewTab === 'CHAT'
+                    ? 'bg-[#0A3D36] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#E5B22F]" />
+                <span>Espace Chat</span>
+              </button>
             </div>
+
+            {memberPreviewTab === 'CHAT' ? (
+              <MemberChatPanel
+                currentUser={currentUser}
+                targetMember={selectedMemberPreview}
+                onOpenAuth={() => {
+                  setSelectedMemberPreview(null);
+                  setIsAuthModalOpen(true);
+                }}
+                onConversationRead={handleConversationRead}
+                compact
+              />
+            ) : (
+              <>
+                {selectedMemberPreview.bio && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Présentation
+                    </h4>
+                    <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl">
+                      {selectedMemberPreview.bio}
+                    </p>
+                  </div>
+                )}
+
+                {selectedMemberPreview.skills && selectedMemberPreview.skills.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Compétences
+                    </h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedMemberPreview.skills.map((s, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2.5 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-[#0A3D36] border border-emerald-200"
+                        >
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMemberPreview(null);
+                      setMemberPreviewTab('PROFIL');
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMemberPreviewTab('CHAT')}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A3D36] hover:bg-[#135E54] text-white text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Écrire dans le chat</span>
+                  </button>
+
+                  {selectedMemberPreview.phonePublic &&
+                    (selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone) && (
+                      <>
+                        <a
+                          href={`tel:${selectedMemberPreview.phone || selectedMemberPreview.whatsappNumber}`}
+                          className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>Appeler</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const raw = selectedMemberPreview.whatsappNumber || selectedMemberPreview.phone;
+                            const cleanPhone = raw.replace(/[^0-9]/g, '');
+                            const msg = encodeURIComponent(
+                              `Bonjour ${selectedMemberPreview.firstName}, j'ai découvert votre profil sur Vases Connect.`
+                            );
+                            window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+                          }}
+                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>WhatsApp</span>
+                        </button>
+                      </>
+                    )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -30,6 +30,7 @@ import {
   UserPlus,
   KeyRound,
   Lock,
+  Wallet,
 } from 'lucide-react';
 import {
   CulteResume,
@@ -43,6 +44,7 @@ import {
   FamilleHonneurInscription,
   TribeInfo,
   TribeMember,
+  ComptabiliteTransaction,
 } from '../../types';
 import { CulteResumeModal } from './CulteResumeModal';
 import { CreateReportTemplateModal } from './CreateReportTemplateModal';
@@ -53,6 +55,7 @@ import { CultePresencesManager } from './CultePresencesManager';
 import { PastorMembersDirectory } from './PastorMembersDirectory';
 import { PastorLeadershipManager } from './PastorLeadershipManager';
 import { PastorCloisonnementManager } from './PastorCloisonnementManager';
+import { PastorComptabiliteManager } from './PastorComptabiliteManager';
 import { PastorDelegation } from '../../types';
 import { buildUnifiedChurchDirectory } from '../../utils/presenceUtils';
 
@@ -68,8 +71,9 @@ interface PastorSpaceViewProps {
   allMembers?: UserProfile[];
   departments?: DepartmentItem[];
   familleInscriptions?: FamilleHonneurInscription[];
+  comptabiliteTransactions?: ComptabiliteTransaction[];
   initialRapportFormId?: string;
-  initialPastorTab?: 'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement';
+  initialPastorTab?: 'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite';
   activeDelegation?: PastorDelegation | null;
   onAddCulte: (culte: CulteResume) => void;
   onAddTemplate: (template: RapportTemplate) => void;
@@ -78,6 +82,8 @@ interface PastorSpaceViewProps {
   onAddRapportSpecial: (special: RapportSpecial) => void;
   onAddPresence?: (presence: CultePresenceRecord) => Promise<void> | void;
   onDeletePresence?: (id: string) => Promise<void> | void;
+  onSaveComptabiliteTransaction?: (tx: ComptabiliteTransaction, isEdit?: boolean) => Promise<void> | void;
+  onDeleteComptabiliteTransaction?: (id: string) => Promise<void> | void;
   onOpenPublicLink?: (date: string, culte: CulteServiceType) => void;
   onOpenInvite?: () => void;
   onTestDelegation?: (delegation: PastorDelegation) => void;
@@ -95,6 +101,7 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
   allMembers = [],
   departments = [],
   familleInscriptions = [],
+  comptabiliteTransactions = [],
   initialRapportFormId,
   initialPastorTab = 'inbox',
   activeDelegation,
@@ -105,13 +112,15 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
   onAddRapportSpecial,
   onAddPresence,
   onDeletePresence,
+  onSaveComptabiliteTransaction,
+  onDeleteComptabiliteTransaction,
   onOpenPublicLink,
   onOpenInvite,
   onTestDelegation,
 }: PastorSpaceViewProps) => {
   // Compartmentalized authorized portions
   const authorizedPastorPortions =
-    activeDelegation && activeDelegation.portionsPastoralesAutorisees.length > 0
+    activeDelegation && activeDelegation.portionsPastoralesAutorisees && activeDelegation.portionsPastoralesAutorisees.length > 0
       ? activeDelegation.portionsPastoralesAutorisees
       : [
           'inbox',
@@ -120,15 +129,16 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
           'speciaux',
           'presences',
           'membres',
+          'comptabilite',
           'responsables',
           'cloisonnement',
         ];
 
   // Navigation tabs in pastor space
   const [activePastorTab, setActivePastorTab] = useState<
-    'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement'
+    'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite'
   >(() => {
-    if (activeDelegation && activeDelegation.portionsPastoralesAutorisees.length > 0) {
+    if (activeDelegation && activeDelegation.portionsPastoralesAutorisees && activeDelegation.portionsPastoralesAutorisees.length > 0) {
       if (initialPastorTab && (activeDelegation.portionsPastoralesAutorisees as string[]).includes(initialPastorTab)) {
         return initialPastorTab;
       }
@@ -311,6 +321,16 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
 
           {/* Boutons d'Action Rapide Demandés */}
           <div className="flex flex-wrap sm:flex-col gap-2.5 shrink-0">
+            {authorizedPastorPortions.includes('comptabilite') && (
+              <button
+                onClick={() => setActivePastorTab('comptabilite')}
+                className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-[#C59A27]/60 text-white text-xs font-black flex items-center gap-2 shadow-md transition-all cursor-pointer"
+              >
+                <Wallet className="w-4 h-4 text-[#E5B22F]" />
+                <span>Service Comptable</span>
+              </button>
+            )}
+
             {authorizedPastorPortions.includes('presences') && (
               <button
                 onClick={() => setActivePastorTab('presences')}
@@ -460,6 +480,25 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
               {presences.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#C59A27] text-slate-950 text-[10px] font-black">
                   {presences.length}
+                </span>
+              )}
+            </button>
+          )}
+
+          {authorizedPastorPortions.includes('comptabilite') && (
+            <button
+              onClick={() => setActivePastorTab('comptabilite')}
+              className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer ${
+                activePastorTab === 'comptabilite'
+                  ? 'bg-white text-[#0A3D36] shadow-sm'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              <Wallet className="w-4 h-4 text-[#E5B22F]" />
+              <span>Service Comptable</span>
+              {comptabiliteTransactions.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#C59A27] text-slate-950 text-[10px] font-black tabular-nums">
+                  {comptabiliteTransactions.length}
                 </span>
               )}
             </button>
@@ -1198,6 +1237,16 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
           onAddPresence={onAddPresence || (() => {})}
           onDeletePresence={onDeletePresence}
           onOpenPublicLink={onOpenPublicLink}
+        />
+      )}
+
+      {/* ONGLET F-BIS : SERVICE COMPTABLE PASTORAL */}
+      {authorizedPastorPortions.includes('comptabilite') && activePastorTab === 'comptabilite' && (
+        <PastorComptabiliteManager
+          transactions={comptabiliteTransactions}
+          currentUser={currentUser}
+          onSaveTransaction={onSaveComptabiliteTransaction || (() => {})}
+          onDeleteTransaction={onDeleteComptabiliteTransaction || (() => {})}
         />
       )}
 
