@@ -20,6 +20,7 @@ export default defineConfig(() => {
           'logo-icon.svg',
           'favicon-16x16.png',
           'favicon-32x32.png',
+          'push-sw.js',
         ],
         manifest: {
           id: '/',
@@ -55,6 +56,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/push-sw.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
           runtimeCaching: [
@@ -119,7 +121,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
         },
       }),
     ],

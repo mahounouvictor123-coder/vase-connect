@@ -713,6 +713,19 @@ export interface PastorDelegation {
   notesPastorales?: string;
 }
 
+export interface MemberChatReaction {
+  userId: string;
+  userName: string;
+}
+
+export interface MemberChatReplyRef {
+  id: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+  imageUrl?: string;
+}
+
 export interface MemberChatMessage {
   id: string;
   conversationId: string;
@@ -725,6 +738,9 @@ export interface MemberChatMessage {
   recipientPhoto?: string;
   recipientPhone?: string;
   content: string;
+  imageUrl?: string;
+  replyTo?: MemberChatReplyRef;
+  reactions?: Record<string, MemberChatReaction[]>;
   createdAt: string;
   readAt?: string;
   pushedToWhatsApp?: boolean;
@@ -746,6 +762,8 @@ export interface PastorBroadcastRecipientStatus {
   messageId: string;
   whatsappStatus: 'DIRECT' | 'QUEUED' | 'SKIPPED_NO_PHONE' | 'NOT_REQUESTED';
   gatewayProvider?: 'whatsapp_cloud' | 'webhook' | 'server_outbox';
+  pushStatus?: 'SENT' | 'NO_SUBSCRIPTION' | 'FAILED' | 'NOT_REQUESTED';
+  pushDeviceCount?: number;
   error?: string;
 }
 
@@ -760,11 +778,14 @@ export interface PastorBroadcastRecord {
   targetFilterValue?: string;
   targetLabel: string;
   pushWhatsApp: boolean;
+  pushNotification?: boolean;
   totalTargeted: number;
   inboxDeliveredCount: number;
   whatsappDirectCount: number;
   whatsappQueuedCount: number;
   missingPhoneCount: number;
+  pushDeliveredCount?: number;
+  pushTargetedDevicesCount?: number;
   gatewayConfigured: boolean;
   recipients: PastorBroadcastRecipientStatus[];
   createdAt: string;
@@ -779,6 +800,8 @@ export interface GalerieMediaItem {
   mimeType: string;
   sizeBytes?: number;
   title?: string;
+  backupDataUrl?: string;
+  pendingSync?: boolean;
   createdAt: string;
 }
 

@@ -95,6 +95,7 @@ interface PastorSpaceViewProps {
     targetScope: PastorBroadcastTargetScope;
     targetFilterValue?: string;
     pushWhatsApp: boolean;
+    pushNotification?: boolean;
   }) => Promise<PastorBroadcastRecord>;
   onRetryBroadcastWhatsApp?: (broadcastId: string) => Promise<PastorBroadcastRecord>;
   onOpenPublicLink?: (date: string, culte: CulteServiceType) => void;

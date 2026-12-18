@@ -21,6 +21,18 @@ import { CommunityFeedView } from './components/CommunityFeedView';
 import { DepartmentsView } from './components/DepartmentsView';
 import { EventsView } from './components/EventsView';
 import { VasesGalerieView } from './components/galerie/VasesGalerieView';
+import {
+  deleteMediaBlobFromVault,
+  loadEventsFromVault,
+  mergeGalerieEventsIdempotently,
+  saveEventsToVault,
+  saveLightweightGalerieLocalStorage,
+  syncEventsToServer,
+} from './utils/galerieVault';
+import {
+  buildGalerieAuthHeaders,
+  getGalerieMediaAccess,
+} from './utils/galeriePermissions';
 import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
@@ -296,6 +308,8 @@ export default function App() {
   const [chatTargetPeerId, setChatTargetPeerId] = useState<string | null>(null);
   const [incomingChatToast, setIncomingChatToast] = useState<MemberChatMessage | null>(null);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   const [galerieEvenements, setGalerieEvenements] = useState<GalerieEvenement[]>(() => {
     try {
@@ -307,6 +321,26 @@ export default function App() {
     } catch {}
     return [];
   });
+  const galerieEvenementsRef = useRef<GalerieEvenement[]>(galerieEvenements);
+  galerieEvenementsRef.current = galerieEvenements;
+  const currentUserRef = useRef<UserProfile | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const activeDelegationRef = useRef<PastorDelegation | null>(activeDelegation);
+  activeDelegationRef.current = activeDelegation;
+
+  useEffect(() => {
+    loadEventsFromVault()
+      .then((vaultEvents) => {
+        if (vaultEvents.length === 0) return;
+        const { merged } = mergeGalerieEventsIdempotently(
+          galerieEvenementsRef.current,
+          vaultEvents
+        );
+        setGalerieEvenements(merged);
+        saveLightweightGalerieLocalStorage(merged);
+      })
+      .catch(() => {});
+  }, []);
 
   const { unreadCount: unreadChatCount } = useMemberChat(currentUser);
 
@@ -335,11 +369,13 @@ export default function App() {
         return [newNotif, ...prev].slice(0, 30);
       });
 
-      setIncomingChatToast(incomingMsg);
-      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
-      toastTimeoutRef.current = setTimeout(() => {
-        setIncomingChatToast(null);
-      }, 7500);
+      if (activeTabRef.current !== 'chat') {
+        setIncomingChatToast(incomingMsg);
+        if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+        toastTimeoutRef.current = setTimeout(() => {
+          setIncomingChatToast(null);
+        }, 7500);
+      }
 
       playSoftNotificationTone();
 
@@ -362,6 +398,24 @@ export default function App() {
       unsub();
     };
   }, [currentUser?.id]);
+
+  // Naviguer directement vers la messagerie si l'utilisateur clique sur une notification Push PWA
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data && data.type === 'vases:push-navigate') {
+        if (data.senderId) {
+          setChatTargetPeerId(String(data.senderId));
+        }
+        setActiveTab('chat');
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
 
   // Afficher le nombre de messages non lus dans le titre du navigateur
   useEffect(() => {
@@ -484,6 +538,8 @@ export default function App() {
     }
     return INITIAL_DEPARTMENTS_DATA;
   });
+  const departmentsRef = useRef<DepartmentItem[]>(departments);
+  departmentsRef.current = departments;
 
   // Fonction centrale de synchronisation en temps réel de tous les membres, tribus, départements et présences hors ligne
   const syncAllCommunityData = async () => {
@@ -585,10 +641,39 @@ export default function App() {
         } catch {}
       }
       if (data.galerieEvenements && Array.isArray(data.galerieEvenements)) {
-        setGalerieEvenements(data.galerieEvenements);
-        try {
-          localStorage.setItem('vases_galerie_events', JSON.stringify(data.galerieEvenements));
-        } catch {}
+        const vaultEvents = await loadEventsFromVault().catch(() => []);
+        const { merged: localUnion } = mergeGalerieEventsIdempotently(
+          galerieEvenementsRef.current,
+          vaultEvents
+        );
+        const { merged, eventsMissingOnServer } = mergeGalerieEventsIdempotently(
+          data.galerieEvenements,
+          localUnion
+        );
+        setGalerieEvenements(merged);
+        saveLightweightGalerieLocalStorage(merged);
+        saveEventsToVault(merged).catch(() => {});
+
+        if (eventsMissingOnServer.length > 0) {
+          const galerieAccess = getGalerieMediaAccess(
+            currentUserRef.current,
+            departmentsRef.current,
+            activeDelegationRef.current
+          );
+          if (galerieAccess.canUploadAndDownload) {
+            const authHeaders = buildGalerieAuthHeaders(
+              currentUserRef.current,
+              activeDelegationRef.current
+            );
+            syncEventsToServer(eventsMissingOnServer, authHeaders).then((synced) => {
+              if (synced && synced.length > 0) {
+                setGalerieEvenements(synced);
+                saveLightweightGalerieLocalStorage(synced);
+                saveEventsToVault(synced).catch(() => {});
+              }
+            });
+          }
+        }
       }
     } catch {
       // Ignoré en arrière-plan (ex: mode hors ligne)
@@ -596,12 +681,17 @@ export default function App() {
   };
 
   const handleSaveGalerieEvenement = (evt: GalerieEvenement) => {
+    const galerieAccess = getGalerieMediaAccess(
+      currentUserRef.current,
+      departmentsRef.current,
+      activeDelegationRef.current
+    );
+    if (!galerieAccess.canUploadAndDownload) return;
     setGalerieEvenements((prev) => {
       const exists = prev.some((e) => e.id === evt.id);
       const next = exists ? prev.map((e) => (e.id === evt.id ? evt : e)) : [evt, ...prev];
-      try {
-        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
-      } catch {}
+      saveLightweightGalerieLocalStorage(next);
+      saveEventsToVault(next).catch(() => {});
       return next;
     });
   };
@@ -611,6 +701,12 @@ export default function App() {
     newMedia: GalerieMediaItem[],
     updatedEvent?: GalerieEvenement
   ) => {
+    const galerieAccess = getGalerieMediaAccess(
+      currentUserRef.current,
+      departmentsRef.current,
+      activeDelegationRef.current
+    );
+    if (!galerieAccess.canUploadAndDownload) return;
     setGalerieEvenements((prev) => {
       const next = prev.map((e) => {
         if (e.id !== eventId) return e;
@@ -625,14 +721,24 @@ export default function App() {
           coverUrl: e.coverUrl || merged.find((m) => m.type === 'IMAGE')?.url || merged[0]?.url,
         };
       });
-      try {
-        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
-      } catch {}
+      saveLightweightGalerieLocalStorage(next);
+      saveEventsToVault(next).catch(() => {});
       return next;
     });
   };
 
   const handleDeleteGalerieMedia = (eventId: string, mediaId: string) => {
+    const galerieAccess = getGalerieMediaAccess(
+      currentUserRef.current,
+      departmentsRef.current,
+      activeDelegationRef.current
+    );
+    if (!galerieAccess.canUploadAndDownload) return;
+    const authHeaders = buildGalerieAuthHeaders(
+      currentUserRef.current,
+      activeDelegationRef.current
+    );
+    deleteMediaBlobFromVault(mediaId).catch(() => {});
     setGalerieEvenements((prev) => {
       const next = prev.map((e) => {
         if (e.id !== eventId) return e;
@@ -643,26 +749,40 @@ export default function App() {
           coverUrl: remaining.find((m) => m.type === 'IMAGE')?.url || remaining[0]?.url,
         };
       });
-      try {
-        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
-      } catch {}
+      saveLightweightGalerieLocalStorage(next);
+      saveEventsToVault(next).catch(() => {});
       return next;
     });
     fetch(`/api/galerie/${encodeURIComponent(eventId)}/media/${encodeURIComponent(mediaId)}`, {
       method: 'DELETE',
+      headers: authHeaders,
     }).catch(() => {});
   };
 
   const handleDeleteGalerieEvenement = (eventId: string) => {
+    const galerieAccess = getGalerieMediaAccess(
+      currentUserRef.current,
+      departmentsRef.current,
+      activeDelegationRef.current
+    );
+    if (!galerieAccess.canUploadAndDownload) return;
+    const authHeaders = buildGalerieAuthHeaders(
+      currentUserRef.current,
+      activeDelegationRef.current
+    );
+    const target = galerieEvenementsRef.current.find((e) => e.id === eventId);
+    target?.media.forEach((m) => {
+      deleteMediaBlobFromVault(m.id).catch(() => {});
+    });
     setGalerieEvenements((prev) => {
       const next = prev.filter((e) => e.id !== eventId);
-      try {
-        localStorage.setItem('vases_galerie_events', JSON.stringify(next));
-      } catch {}
+      saveLightweightGalerieLocalStorage(next);
+      saveEventsToVault(next).catch(() => {});
       return next;
     });
     fetch(`/api/galerie/${encodeURIComponent(eventId)}`, {
       method: 'DELETE',
+      headers: authHeaders,
     }).catch(() => {});
   };
 
@@ -1847,6 +1967,7 @@ export default function App() {
     targetScope: PastorBroadcastTargetScope;
     targetFilterValue?: string;
     pushWhatsApp: boolean;
+    pushNotification?: boolean;
   }): Promise<PastorBroadcastRecord> => {
     const res = await fetch('/api/pastor/broadcast', {
       method: 'POST',
@@ -1990,11 +2111,13 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 w-full">
-        {/* Persistent Breadcrumb & Back Navigation Bar (Visible on all tabs except accueil) */}
-        <NavigationBreadcrumb
-          activeTab={activeTab}
-          onSelectTab={handleNavigateTab}
-        />
+        {/* Persistent Breadcrumb & Back Navigation Bar (Visible on all tabs except accueil & full-screen Messenger) */}
+        {activeTab !== 'chat' && (
+          <NavigationBreadcrumb
+            activeTab={activeTab}
+            onSelectTab={handleNavigateTab}
+          />
+        )}
 
         {/* Protection de cloisonnement : si l'onglet demandé n'est pas autorisé par la délégation */}
         {activeDelegation && !activeDelegation.ongletsAutorises.includes(activeTab) ? (
@@ -2285,11 +2408,14 @@ export default function App() {
           <VasesGalerieView
             evenements={galerieEvenements}
             currentUser={currentUser}
+            departments={departments}
+            activeDelegation={activeDelegation}
             onSaveEvenement={handleSaveGalerieEvenement}
             onAppendMediaToEvenement={handleAppendGalerieMedia}
             onDeleteMediaFromEvenement={handleDeleteGalerieMedia}
             onDeleteEvenement={handleDeleteGalerieEvenement}
             onBackToHome={() => handleNavigateTab('accueil')}
+            onOpenAuth={() => setIsAuthModalOpen(true)}
           />
         )}
 

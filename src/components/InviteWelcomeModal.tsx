@@ -395,7 +395,10 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         phone: dept.leaderPhone || '+229 97 00 00 00',
         email: dept.leaderEmail || `${dept.id}@vasesdhonneur.org`,
         description: dept.description,
-        defaultOnglets: ['accueil', 'opportunites', 'evenements'],
+        defaultOnglets:
+          dept.id === 'communication'
+            ? ['accueil', 'galerie', 'opportunites', 'evenements']
+            : ['accueil', 'opportunites', 'evenements'],
         defaultPastorPortions: ['templates'],
         prefixCode: 'VC-DEPT',
         gradient,
@@ -641,7 +644,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
         .filter((d) => selectedDepartments.includes(d.id))
         .map((d) => d.name);
       const primaryDeptName = chosenDeptNames[0] || 'Département';
-      const primaryDeptId = selectedDepartments[0] || 'communication';
+      const primaryDeptId = selectedDepartments[0] || 'age_dor';
 
       const chosenPhoto =
         memberPhotoUrl.trim() ||
@@ -836,8 +839,8 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
           ? ['Assistant Pasteur (AP)', ...supervisedDeptNames]
           : [activeRespItem.roleName, finalEntite],
         departmentId: isAP
-          ? apSupervisedDeptIds[0] || 'communication'
-          : activeRespItem.associatedDeptId || 'communication',
+          ? apSupervisedDeptIds[0] || ''
+          : activeRespItem.associatedDeptId || '',
         departmentName: isAP
           ? supervisedDeptNames.join(', ') || finalEntite
           : finalEntite,
@@ -845,7 +848,7 @@ export const InviteWelcomeModal: React.FC<InviteWelcomeModalProps> = ({
           ? apSupervisedDeptIds
           : activeRespItem.associatedDeptId
           ? [activeRespItem.associatedDeptId]
-          : ['communication'],
+          : [],
         departmentNames: isAP
           ? supervisedDeptNames.length > 0
             ? supervisedDeptNames

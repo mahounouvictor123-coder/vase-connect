@@ -33,7 +33,7 @@ export const FloatingBackButton: React.FC<FloatingBackButtonProps> = ({
     return () => window.removeEventListener('scroll', checkScroll);
   }, [activeTab]);
 
-  if (activeTab === 'accueil' || !showButton) return null;
+  if (activeTab === 'accueil' || activeTab === 'chat' || !showButton) return null;
 
   return (
     <div className="fixed bottom-20 md:bottom-8 right-4 md:right-8 z-40 animate-in fade-in slide-in-from-bottom-3 duration-200">

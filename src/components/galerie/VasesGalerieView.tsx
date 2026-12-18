@@ -19,17 +19,42 @@ import {
   AlertCircle,
   Loader2,
   Maximize2,
+  ShieldCheck,
+  RefreshCw,
+  Lock,
 } from 'lucide-react';
-import { GalerieEvenement, GalerieMediaItem, UserProfile } from '../../types';
+import {
+  DepartmentItem,
+  GalerieEvenement,
+  GalerieMediaItem,
+  PastorDelegation,
+  UserProfile,
+} from '../../types';
+import {
+  blobToDataUrl,
+  exportGalerieArchiveBundle,
+  getMediaBlobFromVault,
+  getVaultMediaCount,
+  prepareImageForPermanentStorage,
+  saveMediaBlobToVault,
+  syncEventsToServer,
+} from '../../utils/galerieVault';
+import {
+  buildGalerieAuthHeaders,
+  getGalerieMediaAccess,
+} from '../../utils/galeriePermissions';
 
 interface VasesGalerieViewProps {
   evenements: GalerieEvenement[];
   currentUser: UserProfile | null;
+  departments: DepartmentItem[];
+  activeDelegation?: PastorDelegation | null;
   onSaveEvenement: (evt: GalerieEvenement) => void;
   onAppendMediaToEvenement: (eventId: string, newMedia: GalerieMediaItem[], updatedEvent?: GalerieEvenement) => void;
   onDeleteMediaFromEvenement: (eventId: string, mediaId: string) => void;
   onDeleteEvenement: (eventId: string) => void;
   onBackToHome?: () => void;
+  onOpenAuth?: () => void;
 }
 
 interface PendingUploadFile {
@@ -62,8 +87,86 @@ function getDownloadHref(item: GalerieMediaItem): string {
   if (item.storedFileName) {
     return `/api/galerie/download/${encodeURIComponent(item.storedFileName)}?name=${encodeURIComponent(item.fileName || 'media')}`;
   }
-  return item.url;
+  return item.backupDataUrl || item.url;
 }
+
+const PersistentGalerieImage: React.FC<{
+  item?: GalerieMediaItem | null;
+  fallbackUrl?: string;
+  alt: string;
+  className?: string;
+  onClick?: () => void;
+  disableSaveActions?: boolean;
+}> = ({ item, fallbackUrl, alt, className = '', onClick, disableSaveActions = false }) => {
+  const initialSrc = item?.url || fallbackUrl || item?.backupDataUrl || '';
+  const [src, setSrc] = useState(initialSrc);
+  const [stage, setStage] = useState(0); // 0: primary url, 1: /api/galerie/media/:id, 2: IndexedDB blob, 3: backupDataUrl, 4: failed
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+    setSrc(item?.url || fallbackUrl || item?.backupDataUrl || '');
+    setStage(0);
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, [item?.id, item?.url, item?.backupDataUrl, fallbackUrl]);
+
+  const handleImageError = async () => {
+    if (stage === 0 && item?.id && !initialSrc.startsWith(`/api/galerie/media/`)) {
+      setStage(1);
+      setSrc(`/api/galerie/media/${encodeURIComponent(item.id)}`);
+      return;
+    }
+    if (stage <= 1 && item?.id) {
+      setStage(2);
+      const blob = await getMediaBlobFromVault(item.id);
+      if (blob) {
+        const objUrl = URL.createObjectURL(blob);
+        objectUrlRef.current = objUrl;
+        setSrc(objUrl);
+        return;
+      }
+    }
+    if (stage <= 2 && item?.backupDataUrl && item.backupDataUrl !== src) {
+      setStage(3);
+      setSrc(item.backupDataUrl);
+      return;
+    }
+    setStage(4);
+  };
+
+  if (!src || stage >= 4) {
+    return (
+      <div
+        onClick={onClick}
+        className={`w-full h-full bg-slate-100 flex flex-col items-center justify-center p-4 text-center text-slate-500 ${onClick ? 'cursor-pointer' : ''}`}
+      >
+        <ImageIcon className="w-8 h-8 text-slate-400 mb-1" />
+        <span className="text-xs font-semibold truncate max-w-full">{alt}</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      draggable={!disableSaveActions}
+      onContextMenu={disableSaveActions ? (e) => e.preventDefault() : undefined}
+      onError={handleImageError}
+      onClick={onClick}
+      className={`${className}${disableSaveActions ? ' select-none' : ''}`}
+    />
+  );
+};
 
 const EVENT_CATEGORIES = [
   'Culte Spécial',
@@ -80,12 +183,24 @@ const EVENT_CATEGORIES = [
 export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
   evenements,
   currentUser,
+  departments,
+  activeDelegation,
   onSaveEvenement,
   onAppendMediaToEvenement,
   onDeleteMediaFromEvenement,
   onDeleteEvenement,
   onBackToHome,
+  onOpenAuth,
 }) => {
+  const galerieAccess = useMemo(
+    () => getGalerieMediaAccess(currentUser, departments, activeDelegation),
+    [currentUser, departments, activeDelegation]
+  );
+  const canManageAndDownload = galerieAccess.canUploadAndDownload;
+  const authHeaders = useMemo(
+    () => buildGalerieAuthHeaders(currentUser, activeDelegation),
+    [currentUser, activeDelegation]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('TOUT');
   const [openEventId, setOpenEventId] = useState<string | null>(null);
@@ -114,9 +229,16 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
 
   // Lightbox state
   const [lightboxMediaId, setLightboxMediaId] = useState<string | null>(null);
-  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
   const [confirmDeleteMediaId, setConfirmDeleteMediaId] = useState<string | null>(null);
+  const [vaultMediaCount, setVaultMediaCount] = useState<number>(0);
+  const [isExportingArchive, setIsExportingArchive] = useState(false);
+  const [isSyncingPending, setIsSyncingPending] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    getVaultMediaCount().then(setVaultMediaCount).catch(() => {});
+  }, [evenements]);
 
   const openEvent = useMemo(
     () => evenements.find((e) => e.id === openEventId) || null,
@@ -248,24 +370,100 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
   };
 
   const uploadSingleMediaFile = async (file: File): Promise<GalerieMediaItem> => {
-    const res = await fetch('/api/galerie/upload', {
-      method: 'POST',
-      headers: {
-        'Content-Type': file.type || 'application/octet-stream',
-        'x-mime-type': file.type || 'application/octet-stream',
-        'x-file-name': encodeURIComponent(file.name),
-      },
-      body: file,
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.media) {
-      throw new Error(data?.error || `Échec d'envoi pour ${file.name}`);
+    if (!canManageAndDownload) {
+      throw new Error(
+        'Ajout réservé au Pasteur, au Responsable de la Com et aux membres du département Communication.'
+      );
     }
-    return data.media as GalerieMediaItem;
+    const isVideo =
+      file.type.startsWith('video/') ||
+      /\.(mp4|mov|webm|mkv|avi|m4v|3gp)$/i.test(file.name);
+    const mediaId = `galm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    let uploadTargetFile: File = file;
+    let backupDataUrl = '';
+    if (!isVideo) {
+      const prepared = await prepareImageForPermanentStorage(file);
+      uploadTargetFile = prepared.uploadFile;
+      backupDataUrl = prepared.backupDataUrl;
+    }
+
+    // 1. Sauvegarder immédiatement dans le coffre permanent IndexedDB du navigateur
+    await saveMediaBlobToVault(mediaId, uploadTargetFile, {
+      fileName: file.name,
+      mimeType: uploadTargetFile.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+    });
+
+    // 2. Envoyer sur le serveur Vases Connect (disque + archive permanente JSON)
+    try {
+      const res = await fetch('/api/galerie/upload', {
+        method: 'POST',
+        headers: {
+          ...authHeaders,
+          'Content-Type': uploadTargetFile.type || 'application/octet-stream',
+          'x-mime-type': uploadTargetFile.type || 'application/octet-stream',
+          'x-file-name': encodeURIComponent(uploadTargetFile.name || file.name),
+          'x-media-id': mediaId,
+        },
+        body: uploadTargetFile,
+      });
+      const data = await res.json();
+      if (res.status === 403) {
+        throw new Error(
+          data?.error ||
+            'Accès refusé : seuls le Pasteur, le Responsable de la Com et les membres de la Com peuvent ajouter des médias.'
+        );
+      }
+      if (res.ok && data?.media) {
+        const uploaded = data.media as GalerieMediaItem;
+        if (uploaded.storedFileName) {
+          await saveMediaBlobToVault(uploaded.id, uploadTargetFile, {
+            storedFileName: uploaded.storedFileName,
+            fileName: uploaded.fileName,
+            mimeType: uploaded.mimeType,
+          });
+        }
+        return {
+          ...uploaded,
+          backupDataUrl: backupDataUrl || undefined,
+          pendingSync: false,
+        };
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('Accès refusé')) {
+        throw err;
+      }
+      // Fallback offline / hors-ligne : média déjà protégé dans IndexedDB
+    }
+
+    const fallbackUrl =
+      backupDataUrl ||
+      (uploadTargetFile.size <= 3 * 1024 * 1024
+        ? await blobToDataUrl(uploadTargetFile).catch(() => '')
+        : '');
+
+    return {
+      id: mediaId,
+      type: isVideo ? 'VIDEO' : 'IMAGE',
+      url: fallbackUrl || `/api/galerie/media/${mediaId}`,
+      storedFileName: `${mediaId}${isVideo ? '.mp4' : '.jpg'}`,
+      fileName: file.name,
+      mimeType: uploadTargetFile.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+      sizeBytes: uploadTargetFile.size,
+      backupDataUrl: fallbackUrl || undefined,
+      pendingSync: true,
+      createdAt: new Date().toISOString(),
+    };
   };
 
   const handleSubmitNewEvent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageAndDownload) {
+      setFormError(
+        'Ajout réservé au Pasteur, au Responsable de la Com et aux membres du département Communication.'
+      );
+      return;
+    }
     const cleanTitre = titre.trim();
     if (!cleanTitre) {
       setFormError("Veuillez saisir le titre ou nom de l'événement.");
@@ -287,14 +485,16 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
     try {
       for (let i = 0; i < pendingFiles.length; i += 1) {
         const p = pendingFiles[i];
-        setUploadProgressText(`Importation ${i + 1} / ${pendingFiles.length} : ${p.file.name}`);
+        setUploadProgressText(`Sauvegarde permanente ${i + 1} / ${pendingFiles.length} : ${p.file.name}`);
         const mediaItem = await uploadSingleMediaFile(p.file);
         uploadedItems.push(mediaItem);
       }
 
-      setUploadProgressText('Enregistrement de la boîte événement...');
+      setUploadProgressText('Finalisation de la boîte événement...');
       const firstImage = uploadedItems.find((m) => m.type === 'IMAGE');
-      const payload: Partial<GalerieEvenement> = {
+      const evtId = `galevt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const localEvt: GalerieEvenement = {
+        id: evtId,
         titre: cleanTitre,
         date,
         lieu: lieu.trim() || undefined,
@@ -304,32 +504,46 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
         media: uploadedItems,
         createdBy: currentUser
           ? `${currentUser.firstName} ${currentUser.lastName}`.trim()
-          : 'Équipe Média Vases d’Honneur',
+          : activeDelegation?.nomBeneficiaire || 'Équipe Communication',
         createdByPhoto: currentUser?.photoUrl,
+        createdAt: new Date().toISOString(),
       };
 
-      const saveRes = await fetch('/api/galerie', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const saveData = await saveRes.json();
-      if (!saveRes.ok || !saveData?.evenement) {
-        throw new Error(saveData?.error || "Impossible d'enregistrer l'événement.");
+      let savedEvt: GalerieEvenement = localEvt;
+      let syncedToServer = false;
+      try {
+        const saveRes = await fetch('/api/galerie', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify(localEvt),
+        });
+        const saveData = await saveRes.json();
+        if (saveRes.ok && saveData?.evenement) {
+          savedEvt = saveData.evenement as GalerieEvenement;
+          syncedToServer = true;
+        }
+      } catch {
+        // Offline resilient: savedEvt stays saved locally in IndexedDB & localStorage
       }
 
-      const createdEvt: GalerieEvenement = saveData.evenement;
-      onSaveEvenement(createdEvt);
+      onSaveEvenement(savedEvt);
 
-      // Clean form & open created box right away
       pendingFiles.forEach((p) => URL.revokeObjectURL(p.previewUrl));
       setPendingFiles([]);
       setTitre('');
       setDescription('');
       setIsCreateOpen(false);
-      setOpenEventId(createdEvt.id);
-      setFeedbackBanner(`Boîte « ${createdEvt.titre} » enregistrée avec ${uploadedItems.length} média(s).`);
-      setTimeout(() => setFeedbackBanner(null), 5000);
+      setOpenEventId(savedEvt.id);
+      getVaultMediaCount().then(setVaultMediaCount).catch(() => {});
+      setFeedbackBanner(
+        syncedToServer
+          ? `Boîte « ${savedEvt.titre} » enregistrée définitivement (${uploadedItems.length} média(s) sur serveur + coffre local).`
+          : `Boîte « ${savedEvt.titre} » protégée dans le coffre local (${uploadedItems.length} média(s)) — synchro serveur automatique au prochain accès.`
+      );
+      setTimeout(() => setFeedbackBanner(null), 6000);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Erreur lors de l’enregistrement.');
     } finally {
@@ -339,6 +553,13 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
   };
 
   const handleAddMoreFilesToOpenEvent = async (filesList: FileList | null) => {
+    if (!canManageAndDownload) {
+      setFeedbackBanner(
+        'Ajout réservé au Pasteur, au Responsable de la Com et aux membres du département Communication.'
+      );
+      setTimeout(() => setFeedbackBanner(null), 4500);
+      return;
+    }
     if (!filesList || filesList.length === 0 || !openEvent) return;
     const files = Array.from(filesList).filter((file) => {
       const isVideo =
@@ -355,20 +576,33 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
     const uploaded: GalerieMediaItem[] = [];
     try {
       for (let i = 0; i < files.length; i += 1) {
-        setAddMoreProgress(`Ajout ${i + 1} / ${files.length}...`);
+        setAddMoreProgress(`Sauvegarde ${i + 1} / ${files.length}...`);
         const item = await uploadSingleMediaFile(files[i]);
         uploaded.push(item);
       }
 
-      const res = await fetch(`/api/galerie/${encodeURIComponent(openEvent.id)}/media`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ media: uploaded }),
-      });
-      const data = await res.json();
-      onAppendMediaToEvenement(openEvent.id, uploaded, data?.evenement);
-      setFeedbackBanner(`${uploaded.length} média(s) ajouté(s) dans « ${openEvent.titre} ».`);
-      setTimeout(() => setFeedbackBanner(null), 4000);
+      let serverEvent: GalerieEvenement | undefined;
+      try {
+        const res = await fetch(`/api/galerie/${encodeURIComponent(openEvent.id)}/media`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({ media: uploaded }),
+        });
+        const data = await res.json();
+        if (res.ok && data?.evenement) {
+          serverEvent = data.evenement as GalerieEvenement;
+        }
+      } catch {
+        // Offline resilient fallback
+      }
+
+      onAppendMediaToEvenement(openEvent.id, uploaded, serverEvent);
+      getVaultMediaCount().then(setVaultMediaCount).catch(() => {});
+      setFeedbackBanner(`${uploaded.length} média(s) sauvegardé(s) définitivement dans « ${openEvent.titre} ».`);
+      setTimeout(() => setFeedbackBanner(null), 5000);
     } catch (err) {
       setFeedbackBanner(err instanceof Error ? err.message : 'Erreur lors de l’ajout des fichiers.');
       setTimeout(() => setFeedbackBanner(null), 4500);
@@ -379,23 +613,159 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
     }
   };
 
-  const triggerDownload = (item: GalerieMediaItem) => {
-    const href = getDownloadHref(item);
+  const triggerDownload = async (item: GalerieMediaItem) => {
+    if (!canManageAndDownload) {
+      setFeedbackBanner(
+        'Téléchargement réservé au Pasteur, au Responsable de la Com et aux membres du département Communication.'
+      );
+      setTimeout(() => setFeedbackBanner(null), 4500);
+      return;
+    }
+
+    let href = '';
+    let revokeLater = false;
+    const localBlob = await getMediaBlobFromVault(item.id);
+    const shouldUseLocalOnly =
+      item.pendingSync ||
+      !item.storedFileName ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+
+    if (shouldUseLocalOnly) {
+      if (localBlob) {
+        href = URL.createObjectURL(localBlob);
+        revokeLater = true;
+      } else if (item.backupDataUrl) {
+        href = item.backupDataUrl;
+      }
+    } else if (item.storedFileName) {
+      try {
+        const res = await fetch(getDownloadHref(item), { headers: authHeaders });
+        if (res.status === 403) {
+          const errData = await res.json().catch(() => null);
+          setFeedbackBanner(
+            errData?.error ||
+              'Téléchargement réservé au Pasteur, au Responsable de la Com et aux membres de la Com.'
+          );
+          setTimeout(() => setFeedbackBanner(null), 4500);
+          return;
+        }
+        if (res.ok) {
+          const blob = await res.blob();
+          href = URL.createObjectURL(blob);
+          revokeLater = true;
+        }
+      } catch {
+        // Fallback to local vault below if offline
+      }
+    }
+
+    if (!href) {
+      if (localBlob) {
+        href = URL.createObjectURL(localBlob);
+        revokeLater = true;
+      } else if (item.backupDataUrl) {
+        href = item.backupDataUrl;
+      } else {
+        setFeedbackBanner('Fichier temporairement indisponible pour le téléchargement.');
+        setTimeout(() => setFeedbackBanner(null), 4000);
+        return;
+      }
+    }
+
     const a = document.createElement('a');
     a.href = href;
     a.download = item.fileName || `vases-galerie-${item.id}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    if (revokeLater) {
+      setTimeout(() => URL.revokeObjectURL(href), 2000);
+    }
   };
 
-  const canManage =
-    !currentUser ||
-    currentUser.role === 'PASTEUR' ||
-    currentUser.role === 'ADMIN' ||
-    currentUser.role === 'SUPER_ADMIN' ||
-    currentUser.role === 'RESPONSABLE' ||
-    Boolean(openEvent?.createdBy && currentUser && openEvent.createdBy.includes(currentUser.firstName));
+  const handleExportArchive = async () => {
+    if (!canManageAndDownload || evenements.length === 0 || isExportingArchive) return;
+    setIsExportingArchive(true);
+    try {
+      const blob = await exportGalerieArchiveBundle(evenements);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vases-galerie-archive-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+      setFeedbackBanner('Archive complète Vases Galerie exportée avec toutes les photos.');
+      setTimeout(() => setFeedbackBanner(null), 5000);
+    } finally {
+      setIsExportingArchive(false);
+    }
+  };
+
+  const handleRestoreArchiveFile = async (file: File) => {
+    if (!canManageAndDownload) return;
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw);
+      const list: GalerieEvenement[] = Array.isArray(parsed?.evenements)
+        ? parsed.evenements
+        : Array.isArray(parsed)
+        ? parsed
+        : [];
+      if (list.length === 0) {
+        setFeedbackBanner('Ce fichier archive ne contient aucun événement valide.');
+        return;
+      }
+      for (const evt of list) {
+        for (const m of evt.media || []) {
+          if (m.backupDataUrl && m.backupDataUrl.startsWith('data:')) {
+            try {
+              const resp = await fetch(m.backupDataUrl);
+              const blob = await resp.blob();
+              await saveMediaBlobToVault(m.id, blob, {
+                storedFileName: m.storedFileName,
+                fileName: m.fileName,
+                mimeType: m.mimeType || 'image/jpeg',
+              });
+            } catch {}
+          }
+        }
+        onSaveEvenement(evt);
+      }
+      const synced = await syncEventsToServer(list, authHeaders);
+      if (synced) {
+        synced.forEach((evt) => onSaveEvenement(evt));
+      }
+      setFeedbackBanner(`${list.length} boîte(s) d’événement restaurée(s) et enregistrée(s) définitivement.`);
+      setTimeout(() => setFeedbackBanner(null), 5000);
+    } catch {
+      setFeedbackBanner('Fichier archive illisible ou corrompu.');
+      setTimeout(() => setFeedbackBanner(null), 4500);
+    }
+  };
+
+  const pendingSyncCount = useMemo(
+    () => evenements.reduce((acc, e) => acc + e.media.filter((m) => m.pendingSync).length, 0),
+    [evenements]
+  );
+
+  const handleManualSyncPending = async () => {
+    if (!canManageAndDownload || isSyncingPending || evenements.length === 0) return;
+    setIsSyncingPending(true);
+    try {
+      const synced = await syncEventsToServer(evenements, authHeaders);
+      if (synced) {
+        synced.forEach((evt) => onSaveEvenement(evt));
+        setFeedbackBanner('Toutes les images sont synchronisées et sauvegardées sur le serveur.');
+      } else {
+        setFeedbackBanner('Serveur temporairement inaccessible — vos photos restent protégées localement.');
+      }
+      setTimeout(() => setFeedbackBanner(null), 4500);
+    } finally {
+      setIsSyncingPending(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -464,70 +834,148 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
               </p>
             ) : (
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Boîte d’archivage officielle des cultes, conventions et rassemblements. Enregistrez les photos et vidéos par événement, recherchez par nom et téléchargez librement.
+                Boîte d’archivage officielle des cultes, conventions et rassemblements. L’ajout et le téléchargement des photos et vidéos sont strictement réservés au Pasteur, au Responsable de la Communication et aux membres de la Communication.
               </p>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {openEvent ? (
-              <>
-                <input
-                  ref={addMoreInputRef}
-                  type="file"
-                  multiple
-                  accept="image/*,video/*"
-                  className="hidden"
-                  onChange={(e) => handleAddMoreFilesToOpenEvent(e.target.files)}
-                />
+            {canManageAndDownload ? (
+              openEvent ? (
+                <>
+                  <input
+                    ref={addMoreInputRef}
+                    type="file"
+                    multiple
+                    accept="image/*,video/*"
+                    className="hidden"
+                    onChange={(e) => handleAddMoreFilesToOpenEvent(e.target.files)}
+                  />
+                  <button
+                    type="button"
+                    disabled={isAddingMore}
+                    onClick={() => addMoreInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] disabled:opacity-60 text-white text-xs sm:text-sm font-black shadow-xs transition-all cursor-pointer"
+                  >
+                    {isAddingMore ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-[#E5B22F]" />
+                        <span>{addMoreProgress || 'Ajout...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4 text-[#E5B22F]" />
+                        <span>Ajouter photos / vidéos</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  disabled={isAddingMore}
-                  onClick={() => addMoreInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] disabled:opacity-60 text-white text-xs sm:text-sm font-black shadow-xs transition-all cursor-pointer"
+                  onClick={() => {
+                    setFormError('');
+                    setIsCreateOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs sm:text-sm font-black shadow-sm transition-all active:scale-95 cursor-pointer"
                 >
-                  {isAddingMore ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-[#E5B22F]" />
-                      <span>{addMoreProgress || 'Ajout...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-4 h-4 text-[#E5B22F]" />
-                      <span>Ajouter photos / vidéos</span>
-                    </>
-                  )}
+                  <Plus className="w-4 h-4 text-[#E5B22F]" />
+                  <span>Enregistrer un événement</span>
                 </button>
-              </>
+              )
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setFormError('');
-                  setIsCreateOpen(true);
-                }}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs sm:text-sm font-black shadow-sm transition-all active:scale-95 cursor-pointer"
-              >
-                <Plus className="w-4 h-4 text-[#E5B22F]" />
-                <span>Enregistrer un événement</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold">
+                  <Lock className="w-3.5 h-3.5 text-[#C59A27]" />
+                  <span>Consultation seule · Ajout & téléchargement réservés à la Com & Pasteur</span>
+                </span>
+                {!currentUser && onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="px-3.5 py-2 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs font-black cursor-pointer"
+                  >
+                    Se connecter
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
 
-        {/* Metrics summary bar (clean unboxed typographic separators) */}
+        {/* Metrics summary bar & Backup Controls */}
         {!openEvent && (
           <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
-            <div className="text-xs font-semibold text-slate-600">
-              <span className="font-black text-[#0A3D36]">{archiveStats.totalBoxes}</span> boîte(s) d’événement
-              <span className="mx-2 text-slate-300">·</span>
-              <span className="font-black text-[#0A3D36]">{archiveStats.totalPhotos}</span> photo(s)
-              <span className="mx-2 text-slate-300">·</span>
-              <span className="font-black text-[#0A3D36]">{archiveStats.totalVideos}</span> vidéo(s)
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-600">
+              <span>
+                <strong className="font-black text-[#0A3D36]">{archiveStats.totalBoxes}</strong> boîte(s)
+                <span className="mx-2 text-slate-300">·</span>
+                <strong className="font-black text-[#0A3D36]">{archiveStats.totalPhotos}</strong> photo(s)
+                <span className="mx-2 text-slate-300">·</span>
+                <strong className="font-black text-[#0A3D36]">{archiveStats.totalVideos}</strong> vidéo(s)
+              </span>
+
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {canManageAndDownload && galerieAccess.roleLabel
+                    ? `Accès autorisé (${galerieAccess.roleLabel}) · Stockage permanent (${vaultMediaCount > 0 ? `${vaultMediaCount} en coffre local + serveur` : 'Serveur + Coffre local'})`
+                    : 'Stockage permanent protégé'}
+                </span>
+              </span>
+
+              {canManageAndDownload && pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  disabled={isSyncingPending}
+                  onClick={handleManualSyncPending}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isSyncingPending ? 'animate-spin' : ''}`} />
+                  <span>Synchroniser {pendingSyncCount} média(s)</span>
+                </button>
+              )}
+
+              {canManageAndDownload && (
+                <>
+                  <input
+                    ref={restoreInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleRestoreArchiveFile(file);
+                      e.target.value = '';
+                    }}
+                  />
+                  {evenements.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isExportingArchive}
+                      onClick={handleExportArchive}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                      title="Télécharger une copie de sauvegarde complète de la galerie"
+                    >
+                      <Download className="w-3 h-3 text-[#0A3D36]" />
+                      <span>{isExportingArchive ? 'Export...' : 'Sauvegarde (.json)'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => restoreInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                    title="Restaurer une sauvegarde Vases Galerie (.json)"
+                  >
+                    <UploadCloud className="w-3 h-3 text-[#C59A27]" />
+                    <span>Restaurer</span>
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Search bar across event boxes */}
-            <div className="relative w-full md:w-96">
+            <div className="relative w-full md:w-80">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -626,17 +1074,19 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                     Afficher toutes les boîtes
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (searchQuery.trim() && !titre) setTitre(searchQuery.trim());
-                    setIsCreateOpen(true);
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs font-black cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 text-[#E5B22F]" />
-                  <span>Enregistrer un événement</span>
-                </button>
+                {canManageAndDownload && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (searchQuery.trim() && !titre) setTitre(searchQuery.trim());
+                      setIsCreateOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs font-black cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-[#E5B22F]" />
+                    <span>Enregistrer un événement</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -647,7 +1097,6 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                 const firstImg = evt.media.find((m) => m.type === 'IMAGE');
                 const firstVid = evt.media.find((m) => m.type === 'VIDEO');
                 const coverSrc = firstImg?.url || evt.coverUrl;
-                const coverFailed = Boolean(coverSrc && failedImageIds[`cover-${evt.id}`]);
 
                 return (
                   <div
@@ -660,14 +1109,12 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                     >
                       {/* Cover preview */}
                       <div className="relative aspect-[16/10] bg-[#0A3D36] overflow-hidden">
-                        {coverSrc && !coverFailed && firstImg ? (
-                          <img
-                            src={coverSrc}
+                        {firstImg || coverSrc ? (
+                          <PersistentGalerieImage
+                            item={firstImg}
+                            fallbackUrl={coverSrc}
                             alt={evt.titre}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedImageIds((prev) => ({ ...prev, [`cover-${evt.id}`]: true }))
-                            }
+                            disableSaveActions={!canManageAndDownload}
                             className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
                           />
                         ) : firstVid ? (
@@ -676,6 +1123,9 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                               src={firstVid.url}
                               preload="metadata"
                               muted
+                              controlsList={!canManageAndDownload ? 'nodownload noplaybackrate' : undefined}
+                              disablePictureInPicture={!canManageAndDownload}
+                              onContextMenu={!canManageAndDownload ? (e) => e.preventDefault() : undefined}
                               className="w-full h-full object-cover opacity-80"
                             />
                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-white bg-black/30">
@@ -729,7 +1179,7 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                         <span>Ouvrir la boîte</span>
                       </button>
 
-                      {canManage && (
+                      {canManageAndDownload && (
                         confirmDeleteEventId === evt.id ? (
                           <div className="flex items-center gap-1">
                             <button
@@ -828,20 +1278,21 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
               <p className="text-sm font-bold text-slate-700">
                 Aucun média dans cette vue.
               </p>
-              <button
-                type="button"
-                onClick={() => addMoreInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A3D36] text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#E5B22F]" />
-                <span>Importer des images ou vidéos</span>
-              </button>
+              {canManageAndDownload && (
+                <button
+                  type="button"
+                  onClick={() => addMoreInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A3D36] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#E5B22F]" />
+                  <span>Importer des images ou vidéos</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {openEventMedia.map((item) => {
                 const isVideo = item.type === 'VIDEO';
-                const imgBroken = Boolean(failedImageIds[item.id]);
 
                 return (
                   <div
@@ -854,26 +1305,19 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                           src={item.url}
                           controls
                           preload="metadata"
+                          controlsList={!canManageAndDownload ? 'nodownload noplaybackrate' : undefined}
+                          disablePictureInPicture={!canManageAndDownload}
+                          onContextMenu={!canManageAndDownload ? (e) => e.preventDefault() : undefined}
                           className="w-full h-full object-contain bg-black"
                         />
-                      ) : !imgBroken ? (
-                        <img
-                          src={item.url}
+                      ) : (
+                        <PersistentGalerieImage
+                          item={item}
                           alt={item.fileName}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedImageIds((prev) => ({ ...prev, [item.id]: true }))
-                          }
+                          disableSaveActions={!canManageAndDownload}
                           onClick={() => setLightboxMediaId(item.id)}
                           className="w-full h-full object-cover cursor-pointer group-hover:scale-103 transition-transform duration-300"
                         />
-                      ) : (
-                        <div className="w-full h-full bg-slate-100 flex flex-col items-center justify-center p-4 text-center text-slate-500">
-                          <ImageIcon className="w-8 h-8 text-slate-400 mb-1" />
-                          <span className="text-xs font-semibold truncate max-w-full">
-                            {item.fileName}
-                          </span>
-                        </div>
                       )}
 
                       {/* Top-right expand to lightbox button */}
@@ -901,17 +1345,27 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={getDownloadHref(item)}
-                          download={item.fileName || `vases-${item.id}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs font-bold transition-colors"
-                          title={`Télécharger ${item.fileName}`}
-                        >
-                          <Download className="w-3.5 h-3.5 text-[#E5B22F]" />
-                          <span>Télécharger</span>
-                        </a>
+                        {canManageAndDownload ? (
+                          <button
+                            type="button"
+                            onClick={() => triggerDownload(item)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0A3D36] hover:bg-[#0D4D44] text-white text-xs font-bold transition-colors cursor-pointer"
+                            title={`Télécharger ${item.fileName}`}
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#E5B22F]" />
+                            <span>Télécharger</span>
+                          </button>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-500 text-[11px] font-bold"
+                            title="Téléchargement réservé au Pasteur, au Responsable de la Com et aux membres de la Com"
+                          >
+                            <Lock className="w-3 h-3 text-[#C59A27]" />
+                            <span>Lecture seule</span>
+                          </span>
+                        )}
 
-                        {canManage && (
+                        {canManageAndDownload && (
                           confirmDeleteMediaId === item.id ? (
                             <button
                               type="button"
@@ -946,7 +1400,7 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
       )}
 
       {/* MODAL: CREATE & SAVE NEW EVENT GALLERY BOX */}
-      {isCreateOpen && (
+      {canManageAndDownload && isCreateOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="sticky top-0 z-10 bg-white border-b border-slate-100 px-5 sm:px-6 py-4 flex items-center justify-between">
@@ -1219,14 +1673,16 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => triggerDownload(lightboxItem)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C59A27] hover:bg-[#d8ab30] text-slate-950 text-xs font-black cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Télécharger</span>
-              </button>
+              {canManageAndDownload && (
+                <button
+                  type="button"
+                  onClick={() => triggerDownload(lightboxItem)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C59A27] hover:bg-[#d8ab30] text-slate-950 text-xs font-black cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Télécharger</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setLightboxMediaId(null)}
@@ -1264,13 +1720,16 @@ export const VasesGalerieView: React.FC<VasesGalerieViewProps> = ({
                 src={lightboxItem.url}
                 controls
                 autoPlay
+                controlsList={!canManageAndDownload ? 'nodownload noplaybackrate' : undefined}
+                disablePictureInPicture={!canManageAndDownload}
+                onContextMenu={!canManageAndDownload ? (e) => e.preventDefault() : undefined}
                 className="max-h-[75vh] max-w-full rounded-2xl shadow-2xl bg-black"
               />
             ) : (
-              <img
-                src={lightboxItem.url}
+              <PersistentGalerieImage
+                item={lightboxItem}
                 alt={lightboxItem.fileName}
-                referrerPolicy="no-referrer"
+                disableSaveActions={!canManageAndDownload}
                 className="max-h-[75vh] max-w-full object-contain rounded-2xl shadow-2xl"
               />
             )}

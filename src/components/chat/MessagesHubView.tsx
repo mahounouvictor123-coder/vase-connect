@@ -6,14 +6,34 @@ import {
   CheckCircle2,
   MapPin,
   MessageCircle,
-  MessageSquare,
   Search,
-  Users,
-  Wifi,
+  X,
+  Briefcase,
+  Images,
 } from 'lucide-react';
 import { UserProfile } from '../../types';
 import { buildConversationId, useMemberChat } from '../../utils/memberChatClient';
+import { useWebPushStatus } from '../../utils/webPushClient';
 import { MemberChatPanel } from './MemberChatPanel';
+
+function formatRelativeChatTime(iso: string): string {
+  const date = new Date(iso);
+  const diffMs = Date.now() - date.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return 'À l’instant';
+  if (diffMin < 60) return `${diffMin} min`;
+  const now = new Date();
+  const isSameDay =
+    date.getDate() === now.getDate() &&
+    date.getMonth() === now.getMonth() &&
+    date.getFullYear() === now.getFullYear();
+  if (isSameDay) {
+    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  if (diffDays === 1) return 'Hier';
+  return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+}
 
 interface MessagesHubViewProps {
   currentUser: UserProfile | null;
@@ -32,22 +52,18 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
   onOpenAuth,
   onBackToHome,
 }) => {
-  const { messages, onlineUserIds, wsConnected, unreadCount } = useMemberChat(currentUser);
+  const { messages, onlineUserIds, typingByPeer, unreadCount } = useMemberChat(currentUser);
+  const webPush = useWebPushStatus(currentUser);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDepartment, setSelectedDepartment] = useState('ALL');
   const [filterMode, setFilterMode] = useState<'ALL' | 'ONLINE' | 'UNREAD'>('ALL');
+  const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   const [selectedPeer, setSelectedPeer] = useState<UserProfile | null>(() => {
     if (initialSelectedPeerId) {
       return members.find((m) => m.id === initialSelectedPeerId) || null;
     }
     return null;
-  });
-  const [browserNotifPermission, setBrowserNotifPermission] = useState<string>(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      return Notification.permission;
-    }
-    return 'unsupported';
   });
 
   const effectiveMembers = useMemo(() => {
@@ -119,22 +135,26 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
     return Array.from(set).sort();
   }, [effectiveMembers]);
 
-  const membersWithChatSummary = useMemo(() => {
+  const allSortedSummaries = useMemo(() => {
     const list = effectiveMembers.filter((m) => !currentUser || m.id !== currentUser.id);
-    const q = searchTerm.trim().toLowerCase();
-
     return list
       .map((member) => {
         const isOnline = onlineUserIds.includes(member.id);
+        const isTyping = Boolean(typingByPeer[member.id]);
         let lastMsg = null as (typeof messages)[number] | null;
         let memberUnread = 0;
 
         if (currentUser) {
           const convId = buildConversationId(currentUser.id, member.id);
-          const convMsgs = messages.filter((m) => m.conversationId === convId);
+          const convMsgs = messages.filter(
+            (m) =>
+              m.conversationId === convId &&
+              ((m.senderId === currentUser.id && m.recipientId === member.id) ||
+                (m.senderId === member.id && m.recipientId === currentUser.id))
+          );
           lastMsg = convMsgs[convMsgs.length - 1] || null;
           memberUnread = convMsgs.filter(
-            (m) => m.recipientId === currentUser.id && !m.readAt
+            (m) => m.senderId === member.id && m.recipientId === currentUser.id && !m.readAt
           ).length;
         }
 
@@ -143,184 +163,199 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
           lastMsg,
           unread: memberUnread,
           isOnline,
+          isTyping,
         };
-      })
-      .filter(({ member, unread, isOnline }) => {
-        if (selectedDepartment !== 'ALL' && member.departmentName !== selectedDepartment) {
-          return false;
-        }
-        if (filterMode === 'ONLINE' && !isOnline) return false;
-        if (filterMode === 'UNREAD' && unread === 0) return false;
-
-        if (!q) return true;
-        return (
-          `${member.firstName} ${member.lastName}`.toLowerCase().includes(q) ||
-          (member.profession || '').toLowerCase().includes(q) ||
-          (member.departmentName || '').toLowerCase().includes(q) ||
-          (member.city || '').toLowerCase().includes(q) ||
-          (member.skills || []).some((s) => s.toLowerCase().includes(q))
-        );
       })
       .sort((a, b) => {
         if (b.unread !== a.unread) return b.unread - a.unread;
         const timeA = a.lastMsg ? new Date(a.lastMsg.createdAt).getTime() : 0;
         const timeB = b.lastMsg ? new Date(b.lastMsg.createdAt).getTime() : 0;
         if (timeB !== timeA) return timeB - timeA;
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
         if (a.member.role === 'PASTEUR' && b.member.role !== 'PASTEUR') return -1;
         if (b.member.role === 'PASTEUR' && a.member.role !== 'PASTEUR') return 1;
-        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
         return `${a.member.firstName} ${a.member.lastName}`.localeCompare(
           `${b.member.firstName} ${b.member.lastName}`
         );
       });
-  }, [effectiveMembers, currentUser, messages, onlineUserIds, searchTerm, selectedDepartment, filterMode]);
+  }, [effectiveMembers, currentUser, messages, onlineUserIds, typingByPeer]);
 
-  const handleRequestBrowserNotifications = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const perm = await Notification.requestPermission();
-      setBrowserNotifPermission(perm);
-    } catch {}
-  };
+  const filteredConversations = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return allSortedSummaries.filter(({ member, unread, isOnline }) => {
+      if (selectedDepartment !== 'ALL' && member.departmentName !== selectedDepartment) {
+        return false;
+      }
+      if (filterMode === 'ONLINE' && !isOnline) return false;
+      if (filterMode === 'UNREAD' && unread === 0) return false;
+      if (!q) return true;
+      return (
+        `${member.firstName} ${member.lastName}`.toLowerCase().includes(q) ||
+        (member.profession || '').toLowerCase().includes(q) ||
+        (member.departmentName || '').toLowerCase().includes(q) ||
+        (member.city || '').toLowerCase().includes(q) ||
+        (member.skills || []).some((s) => s.toLowerCase().includes(q))
+      );
+    });
+  }, [allSortedSummaries, searchTerm, selectedDepartment, filterMode]);
+
+  // Active rail: online members first, then recent contacts
+  const activeRailMembers = useMemo(() => {
+    const online = allSortedSummaries.filter((item) => item.isOnline);
+    const others = allSortedSummaries.filter((item) => !item.isOnline);
+    return [...online, ...others].slice(0, 14);
+  }, [allSortedSummaries]);
+
+  const sharedImages = useMemo(() => {
+    if (!currentUser || !selectedPeer) return [];
+    const convId = buildConversationId(currentUser.id, selectedPeer.id);
+    return messages
+      .filter(
+        (m) =>
+          m.conversationId === convId &&
+          ((m.senderId === currentUser.id && m.recipientId === selectedPeer.id) ||
+            (m.senderId === selectedPeer.id && m.recipientId === currentUser.id)) &&
+          Boolean(m.imageUrl)
+      )
+      .map((m) => m.imageUrl!)
+      .reverse();
+  }, [messages, currentUser, selectedPeer]);
 
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-5">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-[#0A3D36] via-[#135E54] to-[#0A3D36] text-white rounded-3xl p-5 sm:p-6 shadow-md border border-[#C59A27]/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            {onBackToHome && (
-              <button
-                type="button"
-                onClick={onBackToHome}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-all cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#E5B22F]" />
-                <span>Accueil</span>
-              </button>
-            )}
-            <span className="px-2.5 py-0.5 rounded-full bg-[#C59A27]/20 border border-[#C59A27]/40 text-[#E5B22F] text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
-              <Wifi className="w-3 h-3" />
-              <span>{wsConnected ? 'Messagerie en direct' : 'Synchro auto'}</span>
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-100 text-[10px] font-bold">
-              {effectiveMembers.length} membres disponibles
-            </span>
-          </div>
-
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-            <MessageSquare className="w-6 h-6 text-[#E5B22F] shrink-0" />
-            <span>Messagerie Fraternelle — Tous les Membres</span>
-          </h1>
-          <p className="text-xs text-emerald-100/90 max-w-2xl">
-            Cliquez sur n'importe quel frère ou sœur ci-dessous pour ouvrir son chat et échanger directement. Chaque destinataire reçoit une notification instantanée (et vous pouvez aussi pousser vers WhatsApp sans quitter la plateforme).
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {unreadCount > 0 && (
-            <div className="px-3.5 py-2 rounded-xl bg-[#A31D24] text-white text-xs font-black flex items-center gap-1.5 shadow-sm animate-pulse">
-              <BellRing className="w-4 h-4" />
-              <span>
-                {unreadCount} nouveau{unreadCount > 1 ? 'x' : ''} message{unreadCount > 1 ? 's' : ''}
-              </span>
-            </div>
-          )}
-
-          {browserNotifPermission === 'default' && (
-            <button
-              type="button"
-              onClick={handleRequestBrowserNotifications}
-              className="px-3.5 py-2 rounded-xl bg-[#C59A27] hover:bg-[#E5B22F] text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Bell className="w-3.5 h-3.5" />
-              <span>Activer alertes appareil</span>
-            </button>
-          )}
-          {browserNotifPermission === 'granted' && (
-            <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 text-[11px] font-bold flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Alertes activées</span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Main Split Workspace: All Members List + Live Chat Room */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: All Members Directory Clickable */}
-        <div
-          className={`lg:col-span-5 bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden flex flex-col ${
+    <div className="max-w-7xl mx-auto px-0 sm:px-4 lg:px-6 pt-0 sm:pt-3 pb-16 md:pb-3">
+      <div className="bg-white sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-sm overflow-hidden flex h-[calc(100dvh-132px)] md:h-[calc(100dvh-88px)] min-h-[520px]">
+        {/* LEFT SIDEBAR: Facebook Messenger Conversations List */}
+        <aside
+          className={`w-full lg:w-[340px] xl:w-[360px] shrink-0 border-r border-slate-200/80 flex flex-col bg-white ${
             selectedPeer ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          <div className="p-4 border-b border-slate-100 bg-slate-50/80 space-y-3">
+          {/* Sidebar Header */}
+          <div className="px-4 pt-3.5 pb-2.5 space-y-2.5 border-b border-slate-100">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#0A3D36]" />
-                <h2 className="text-xs sm:text-sm font-black text-[#0A3D36] uppercase tracking-wider">
-                  Tous les Membres ({membersWithChatSummary.length})
-                </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                {onBackToHome && (
+                  <button
+                    type="button"
+                    onClick={onBackToHome}
+                    className="p-1.5 -ml-1.5 rounded-full hover:bg-slate-100 text-[#0A3D36] cursor-pointer"
+                    title="Retour à l'accueil"
+                    aria-label="Accueil"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                )}
+                <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+                  Discussions
+                </h1>
+                {unreadCount > 0 && (
+                  <span className="text-xs font-semibold text-[#A31D24] tabular-nums">
+                    · {unreadCount} non lu{unreadCount > 1 ? 's' : ''}
+                  </span>
+                )}
               </div>
-              {onlineUserIds.length > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                  {onlineUserIds.length} en ligne
-                </span>
+
+              {/* Compact Web Push Button */}
+              {currentUser && webPush.supported && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {!webPush.isSubscribed ? (
+                    <button
+                      type="button"
+                      disabled={webPush.isBusy}
+                      onClick={() => webPush.enablePush()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#0A3D36] hover:bg-[#135E54] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                      title="Activer les alertes Push sur cet appareil"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-[#E5B22F]" />
+                      <span>{webPush.isBusy ? '...' : 'Alertes Push'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={webPush.isBusy}
+                      onClick={() => webPush.sendTestPush()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#0A3D36] text-[11px] font-semibold cursor-pointer"
+                      title="Notifications Push actives — cliquer pour tester"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{webPush.testSent ? 'Test OK ✓' : 'Push actif'}</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
+            {webPush.error && (
+              <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-xl">
+                {webPush.error}
+              </p>
+            )}
+
+            {/* Messenger Search Bar */}
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Chercher par prénom, nom, métier, département..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 focus:outline-hidden focus:border-[#0A3D36]"
+                placeholder="Rechercher dans Messenger..."
+                className="w-full pl-9 pr-8 py-2 rounded-full bg-[#F0F2F5] text-xs text-slate-900 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-[#0A3D36]/20 focus:bg-white transition-colors"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="Effacer la recherche"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Filter Segmented Controls */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
                 type="button"
                 onClick={() => setFilterMode('ALL')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   filterMode === 'ALL'
-                    ? 'bg-[#0A3D36] text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    ? 'bg-[#0A3D36]/12 text-[#0A3D36]'
+                    : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Tous
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterMode('ONLINE')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                  filterMode === 'ONLINE'
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                ● En ligne
+                Tout
               </button>
               <button
                 type="button"
                 onClick={() => setFilterMode('UNREAD')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   filterMode === 'UNREAD'
-                    ? 'bg-[#A31D24] text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    ? 'bg-[#A31D24]/12 text-[#A31D24]'
+                    : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 Non lus {unreadCount > 0 ? `(${unreadCount})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode('ONLINE')}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  filterMode === 'ONLINE'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                En ligne ({onlineUserIds.length})
               </button>
 
               <select
                 value={selectedDepartment}
                 onChange={(e) => setSelectedDepartment(e.target.value)}
-                className="ml-auto px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700 max-w-[160px]"
+                aria-label="Filtrer par département"
+                className="ml-auto px-2 py-1 rounded-full bg-slate-100 text-[11px] text-slate-700 max-w-[120px] focus:outline-hidden cursor-pointer"
               >
-                <option value="ALL">Tous départements</option>
+                <option value="ALL">Départements</option>
                 {departments.map((d) => (
                   <option key={d} value={d}>
                     {d}
@@ -330,20 +365,54 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-            {membersWithChatSummary.map(({ member, lastMsg, unread, isOnline }) => {
+          {/* Active / Quick Access Horizontal Avatar Rail (Facebook Messenger style) */}
+          {!searchTerm && filterMode === 'ALL' && selectedDepartment === 'ALL' && activeRailMembers.length > 0 && (
+            <div className="px-3 py-2.5 border-b border-slate-100 flex items-center gap-3 overflow-x-auto shrink-0">
+              {activeRailMembers.map(({ member, isOnline }) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => setSelectedPeer(member)}
+                  className="flex flex-col items-center gap-1 w-14 shrink-0 group cursor-pointer"
+                >
+                  <div className="relative">
+                    <img
+                      src={member.photoUrl}
+                      alt={member.firstName}
+                      referrerPolicy="no-referrer"
+                      className={`w-12 h-12 rounded-full object-cover transition-transform group-hover:scale-105 ${
+                        selectedPeer?.id === member.id
+                          ? 'ring-2 ring-[#0A3D36] ring-offset-1'
+                          : 'border border-slate-200'
+                      }`}
+                    />
+                    <span
+                      className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
+                        isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <span className="text-[11px] text-slate-700 font-medium truncate w-full text-center">
+                    {member.firstName}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Conversations Scrollable List */}
+          <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
+            {filteredConversations.map(({ member, lastMsg, unread, isOnline, isTyping }) => {
               const isSelected = selectedPeer?.id === member.id;
               return (
                 <button
                   key={member.id}
                   type="button"
                   onClick={() => setSelectedPeer(member)}
-                  className={`w-full p-3.5 text-left flex items-center gap-3 transition-all cursor-pointer ${
+                  className={`w-full px-2.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-[#0A3D36]/10 border-l-4 border-l-[#0A3D36]'
-                      : unread > 0
-                      ? 'bg-amber-50/60 hover:bg-amber-50'
-                      : 'hover:bg-slate-50'
+                      ? 'bg-[#0A3D36]/10'
+                      : 'hover:bg-[#F2F3F5]'
                   }`}
                 >
                   <div className="relative shrink-0">
@@ -351,70 +420,72 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
                       src={member.photoUrl}
                       alt={`${member.firstName} ${member.lastName}`}
                       referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-2xl object-cover border-2 border-[#C59A27]/70"
+                      className="w-12 h-12 rounded-full object-cover border border-slate-200"
                     />
                     <span
-                      className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white ${
+                      className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
                         isOnline ? 'bg-emerald-500' : 'bg-slate-300'
                       }`}
-                      title={isOnline ? 'En ligne' : 'Hors ligne'}
                     />
                   </div>
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-sm font-black text-slate-900 truncate">
+                      <span
+                        className={`text-[13.5px] truncate ${
+                          unread > 0 ? 'font-extrabold text-slate-950' : 'font-semibold text-slate-900'
+                        }`}
+                      >
                         {member.firstName} {member.lastName}
                       </span>
-                      {unread > 0 ? (
-                        <span className="px-2 py-0.5 rounded-full bg-[#A31D24] text-white text-[10px] font-black shrink-0">
-                          {unread}
-                        </span>
-                      ) : lastMsg ? (
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {new Date(lastMsg.createdAt).toLocaleTimeString('fr-FR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <p className="text-[11px] font-semibold text-[#0A3D36] truncate">
-                      {member.profession}
-                    </p>
-
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {lastMsg ? (
-                        <span className={unread > 0 ? 'font-bold text-slate-800' : ''}>
-                          {lastMsg.senderId === currentUser?.id ? 'Vous : ' : ''}
-                          {lastMsg.content}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-[#C59A27]" />
-                          <span>
-                            {member.departmentName} • {member.city}
-                          </span>
+                      {lastMsg && (
+                        <span
+                          className={`text-[11px] shrink-0 tabular-nums ${
+                            unread > 0 ? 'font-bold text-[#0A3D36]' : 'text-slate-400'
+                          }`}
+                        >
+                          {formatRelativeChatTime(lastMsg.createdAt)}
                         </span>
                       )}
-                    </p>
-                  </div>
+                    </div>
 
-                  <div className="shrink-0">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 text-[#0A3D36] text-[10px] font-black border border-emerald-200">
-                      <MessageSquare className="w-3 h-3" />
-                      <span className="hidden sm:inline">Chat</span>
-                    </span>
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <p
+                        className={`text-xs truncate ${
+                          isTyping
+                            ? 'text-emerald-600 font-semibold'
+                            : unread > 0
+                            ? 'font-bold text-slate-900'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {isTyping ? (
+                          'En train d’écrire...'
+                        ) : lastMsg ? (
+                          <>
+                            {lastMsg.senderId === currentUser?.id ? 'Vous : ' : ''}
+                            {lastMsg.content || (lastMsg.imageUrl ? '📷 Photo' : '')}
+                          </>
+                        ) : (
+                          `${member.profession}`
+                        )}
+                      </p>
+
+                      {unread > 0 && (
+                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#0A3D36] text-white text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                          {unread}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </button>
               );
             })}
 
-            {membersWithChatSummary.length === 0 && (
-              <div className="p-8 text-center space-y-2">
-                <p className="text-xs font-semibold text-slate-600">
-                  Aucun membre trouvé pour cette recherche.
+            {filteredConversations.length === 0 && (
+              <div className="py-12 px-4 text-center space-y-2">
+                <p className="text-xs font-medium text-slate-600">
+                  Aucune discussion trouvée.
                 </p>
                 <button
                   type="button"
@@ -423,96 +494,180 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
                     setSelectedDepartment('ALL');
                     setFilterMode('ALL');
                   }}
-                  className="text-xs font-bold text-[#0A3D36] underline cursor-pointer"
+                  className="text-xs font-semibold text-[#0A3D36] hover:underline cursor-pointer"
                 >
-                  Afficher tous les membres
+                  Réinitialiser les filtres
                 </button>
               </div>
             )}
           </div>
-        </div>
+        </aside>
 
-        {/* Right: Active Chat Conversation */}
-        <div className={`lg:col-span-7 space-y-3 ${selectedPeer ? 'block' : 'hidden lg:block'}`}>
+        {/* CENTER AREA: Active Messenger Conversation */}
+        <section
+          className={`flex-1 min-w-0 flex flex-col bg-white ${
+            selectedPeer ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           {selectedPeer ? (
-            <div className="space-y-3">
-              {/* Mobile back button to members list */}
-              <div className="lg:hidden flex items-center justify-between bg-white px-3.5 py-2.5 rounded-2xl border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPeer(null)}
-                  className="flex items-center gap-1.5 text-xs font-black text-[#0A3D36] cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4 text-[#C59A27]" />
-                  <span>Voir tous les membres ({membersWithChatSummary.length})</span>
-                </button>
-                <span className="text-[11px] font-semibold text-slate-500 truncate max-w-[140px]">
-                  {selectedPeer.firstName}
-                </span>
-              </div>
-
-              <MemberChatPanel
-                currentUser={currentUser}
-                targetMember={selectedPeer}
-                onOpenAuth={onOpenAuth}
-                onConversationRead={onConversationRead}
-              />
-            </div>
+            <MemberChatPanel
+              currentUser={currentUser}
+              targetMember={selectedPeer}
+              onOpenAuth={onOpenAuth}
+              onConversationRead={onConversationRead}
+              onBackToList={() => {
+                setSelectedPeer(null);
+                setShowInfoDrawer(false);
+              }}
+              onToggleInfo={() => setShowInfoDrawer((v) => !v)}
+              showInfoOpen={showInfoDrawer}
+              fullHeight
+            />
           ) : (
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-5">
-              <div className="text-center space-y-2">
-                <div className="w-14 h-14 rounded-3xl bg-[#0A3D36] text-[#E5B22F] flex items-center justify-center mx-auto shadow-sm">
-                  <MessageCircle className="w-7 h-7" />
-                </div>
-                <h3 className="text-base sm:text-lg font-black text-[#0A3D36]">
-                  Cliquez sur n'importe quel membre pour discuter
-                </h3>
-                <p className="text-xs text-slate-600 max-w-md mx-auto">
-                  Sélectionnez un frère ou une sœur dans la liste de gauche (ou ci-dessous) pour ouvrir immédiatement votre espace de discussion et lui envoyer une notification en direct.
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-5 bg-slate-50/40">
+              <div className="w-16 h-16 rounded-full bg-[#0A3D36]/10 text-[#0A3D36] flex items-center justify-center">
+                <MessageCircle className="w-8 h-8" />
+              </div>
+              <div className="space-y-1.5 max-w-md">
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Votre messagerie Vases Connect
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Sélectionnez une conversation à gauche ou cliquez sur un frère ou une sœur ci-dessous pour discuter en direct.
                 </p>
               </div>
 
-              {/* Quick clickable member tiles */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                {membersWithChatSummary.slice(0, 6).map(({ member, isOnline, unread }) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 w-full max-w-xl pt-2">
+                {allSortedSummaries.slice(0, 6).map(({ member, isOnline, unread }) => (
                   <button
                     key={member.id}
                     type="button"
                     onClick={() => setSelectedPeer(member)}
-                    className="p-3 rounded-2xl border border-slate-200 hover:border-[#0A3D36] hover:bg-emerald-50/40 text-left flex items-center gap-3 transition-all cursor-pointer group"
+                    className="p-3 rounded-2xl bg-white border border-slate-200 hover:border-[#0A3D36]/40 hover:shadow-xs text-left flex items-center gap-2.5 transition-all cursor-pointer group"
                   >
                     <div className="relative shrink-0">
                       <img
                         src={member.photoUrl}
                         alt={member.firstName}
                         referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-xl object-cover border border-[#C59A27]"
+                        className="w-10 h-10 rounded-full object-cover"
                       />
                       <span
-                        className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
+                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-white ${
                           isOnline ? 'bg-emerald-500' : 'bg-slate-300'
                         }`}
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-black text-slate-900 truncate group-hover:text-[#0A3D36]">
+                      <p className="text-xs font-bold text-slate-900 truncate group-hover:text-[#0A3D36]">
                         {member.firstName} {member.lastName}
                       </p>
                       <p className="text-[10px] text-slate-500 truncate">{member.profession}</p>
                     </div>
-                    {unread > 0 ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#A31D24] text-white text-[10px] font-black">
+                    {unread > 0 && (
+                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#A31D24] text-white text-[10px] font-bold flex items-center justify-center">
                         {unread}
                       </span>
-                    ) : (
-                      <MessageSquare className="w-4 h-4 text-[#0A3D36] opacity-70 group-hover:opacity-100 shrink-0" />
                     )}
                   </button>
                 ))}
               </div>
             </div>
           )}
-        </div>
+        </section>
+
+        {/* RIGHT DETAILS PANEL (Facebook Messenger Info Drawer) */}
+        {selectedPeer && showInfoDrawer && (
+          <aside className="fixed inset-0 z-40 lg:static lg:z-auto w-full lg:w-[290px] xl:w-[310px] shrink-0 bg-white border-l border-slate-200/80 flex flex-col overflow-y-auto">
+            <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900">Infos de la discussion</span>
+              <button
+                type="button"
+                onClick={() => setShowInfoDrawer(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label="Fermer les informations"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 text-center space-y-2 border-b border-slate-100">
+              <img
+                src={selectedPeer.photoUrl}
+                alt={`${selectedPeer.firstName} ${selectedPeer.lastName}`}
+                referrerPolicy="no-referrer"
+                className="w-20 h-20 rounded-full object-cover mx-auto border-2 border-[#C59A27]/60"
+              />
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {selectedPeer.firstName} {selectedPeer.lastName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {onlineUserIds.includes(selectedPeer.id)
+                    ? 'En ligne maintenant'
+                    : 'Membre Vases Connect'}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-4 text-xs">
+              <div className="space-y-2 text-slate-700">
+                <div className="flex items-start gap-2">
+                  <Briefcase className="w-4 h-4 text-[#0A3D36] shrink-0 mt-0.5" />
+                  <span>{selectedPeer.profession}</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-4 h-4 text-[#C59A27] shrink-0 mt-0.5" />
+                  <span>
+                    {selectedPeer.departmentName} · {selectedPeer.city}
+                  </span>
+                </div>
+              </div>
+
+              {selectedPeer.bio && (
+                <div className="space-y-1">
+                  <p className="text-[11px] font-bold text-slate-400">Présentation</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">{selectedPeer.bio}</p>
+                </div>
+              )}
+
+              {selectedPeer.skills && selectedPeer.skills.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-400">Compétences</p>
+                  <p className="text-xs text-slate-700">
+                    {selectedPeer.skills.join(' · ')}
+                  </p>
+                </div>
+              )}
+
+              {sharedImages.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
+                    <Images className="w-3.5 h-3.5" />
+                    <span>Photos partagées ({sharedImages.length})</span>
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {sharedImages.slice(0, 9).map((url, idx) => (
+                      <a
+                        key={`${url}-${idx}`}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="aspect-square rounded-lg overflow-hidden border border-slate-200 block"
+                      >
+                        <img
+                          src={url}
+                          alt="Média partagé"
+                          className="w-full h-full object-cover"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );

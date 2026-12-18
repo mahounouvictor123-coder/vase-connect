@@ -121,7 +121,7 @@ const PORTION_PRESETS: {
     type: 'RESPONSABLE_DEPARTEMENT',
     label: 'Responsable de Département / Ministère',
     defaultRole: 'Responsable de Département',
-    defaultOnglets: ['accueil', 'opportunites', 'evenements'],
+    defaultOnglets: ['accueil', 'galerie', 'opportunites', 'evenements'],
     defaultPastorPortions: ['templates'],
     description: 'Coordination de son équipe de serviteurs et soumission des bilans départementaux.',
     icon: Briefcase,
@@ -139,6 +139,7 @@ const PORTION_PRESETS: {
 
 const ALL_AVAILABLE_TABS = [
   { id: 'accueil', label: 'Accueil & Événements' },
+  { id: 'galerie', label: 'Vases Galerie (Photos & Vidéos)' },
   { id: 'presence_culte', label: 'Pointage Présences Dimanche' },
   { id: 'familles_honneur', label: 'Familles d’Honneur (Cellules)' },
   { id: 'tribus', label: 'Tribus du Royaume' },

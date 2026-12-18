@@ -169,9 +169,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [customGateId, setCustomGateId] = useState<InfluenceGateId | ''>('');
   const [showGateSelector, setShowGateSelector] = useState(false);
   const [regTribeId, setRegTribeId] = useState<TribeId>('juda');
-  const [regDepartmentId, setRegDepartmentId] = useState<string>('communication');
+  const [regDepartmentId, setRegDepartmentId] = useState<string>(
+    departments[0]?.id || 'age_dor'
+  );
   const [regDepartmentIds, setRegDepartmentIds] = useState<string[]>([
-    departments[0]?.id || 'communication',
+    departments[0]?.id || 'age_dor',
     departments[1]?.id || 'jeunesse',
   ]);
   const [regQuartier, setRegQuartier] = useState('Fidjrossè Plage / Akogbato');
@@ -462,16 +464,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ]
             : [targetAccount.targetName, 'Directoire Pastoral'],
           departmentId: isAP
-            ? chosenApDeptIds[0] || regDepartmentId
+            ? chosenApDeptIds[0] || ''
             : targetAccount.category === 'CHEF_DEPARTEMENT' && targetAccount.targetId
             ? targetAccount.targetId
-            : regDepartmentId,
+            : '',
           departmentName: isAP
             ? supervisedDeptNames.join(', ') || targetAccount.targetName
             : targetAccount.category === 'CHEF_DEPARTEMENT'
             ? targetAccount.targetName
-            : selectedDeptInfo?.name || 'Département',
-          departmentIds: isAP ? chosenApDeptIds : undefined,
+            : targetAccount.targetName || 'Leadership',
+          departmentIds: isAP
+            ? chosenApDeptIds
+            : targetAccount.category === 'CHEF_DEPARTEMENT' && targetAccount.targetId
+            ? [targetAccount.targetId]
+            : undefined,
           departmentNames: isAP ? supervisedDeptNames : undefined,
           availableForOpportunities: true,
           availableForMissions: true,
@@ -529,7 +535,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         .filter(d => regDepartmentIds.includes(d.id))
         .map(d => d.name);
       const primaryDeptName = chosenDeptNames[0] || 'Département';
-      const primaryDeptId = regDepartmentIds[0] || 'communication';
+      const primaryDeptId = regDepartmentIds[0] || departments[0]?.id || 'age_dor';
 
       const memberPhoto =
         regPhotoUrl.trim() ||
@@ -662,8 +668,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         country: 'Bénin',
         skills: ['Engagement Chrétien', 'Entraide'],
         activities: ['Culte Dominical', 'Tribu'],
-        departmentId: 'communication',
-        departmentName: 'Département de la Communication & Média',
+        departmentId: 'amis_de_lassemblee',
+        departmentName: 'Amis de l’Assemblée',
         availableForOpportunities: true,
         availableForMissions: true,
         status: 'DISPONIBLE',

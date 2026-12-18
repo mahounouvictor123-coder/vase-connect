@@ -3,7 +3,9 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { GoogleGenAI, Type } from '@google/genai';
+import * as webpush from 'web-push';
 import dotenv from 'dotenv';
 import { INITIAL_MEMBERS, INITIAL_PRODUCTS, INITIAL_OPPORTUNITIES, INITIAL_DEPARTMENTS, INITIAL_EVENTS, INITIAL_POSTS } from './src/data/mockData';
 import { INFLUENCE_GATES, INITIAL_GATE_MEMBERS } from './src/data/influenceGatesData';
@@ -11,7 +13,8 @@ import { INITIAL_TRIBES, INITIAL_TRIBE_MEMBERS } from './src/data/tribesData';
 import { INITIAL_FAMILLES_HONNEUR, INITIAL_FAMILLE_INSCRIPTIONS } from './src/data/famillesHonneurData';
 import { INITIAL_CULTES_RESUMES, INITIAL_RAPPORT_TEMPLATES, INITIAL_RAPPORTS_SOUMIS, INITIAL_RAPPORTS_SPECIAUX, INITIAL_CULTE_PRESENCES, PASTOR_USER_PROFILE } from './src/data/pastorData';
 import { INITIAL_COEUR_CAMPAGNES, INITIAL_COEUR_DEMANDES } from './src/data/coeurHonneurData';
-import { UserProfile, ProductItem, OpportunityItem, AISearchResult, GateMemberProfile, TribeMember, TribeInfo, FamilleHonneur, FamilleHonneurInscription, CulteResume, RapportTemplate, RapportSoumis, RapportSpecial, CultePresenceRecord, DepartmentItem, DepartmentMember, CoeurCampagneAide, CoeurDemandeAide, MemberChatMessage, GalerieEvenement, GalerieMediaItem, ComptabiliteTransaction, PastorBroadcastRecord, PastorBroadcastRecipientStatus, PastorBroadcastTargetScope } from './src/types';
+import { INITIAL_PASTOR_DELEGATIONS } from './src/data/pastorDelegationsData';
+import { UserProfile, ProductItem, OpportunityItem, AISearchResult, GateMemberProfile, TribeMember, TribeInfo, FamilleHonneur, FamilleHonneurInscription, CulteResume, RapportTemplate, RapportSoumis, RapportSpecial, CultePresenceRecord, DepartmentItem, DepartmentMember, CoeurCampagneAide, CoeurDemandeAide, MemberChatMessage, GalerieEvenement, GalerieMediaItem, ComptabiliteTransaction, PastorBroadcastRecord, PastorBroadcastRecipientStatus, PastorBroadcastTargetScope, PastorDelegation } from './src/types';
 
 dotenv.config();
 
@@ -20,9 +23,22 @@ const PORT = 3000;
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
 const GALERIE_UPLOADS_DIR = path.join(UPLOADS_DIR, 'galerie');
+const CHAT_UPLOADS_DIR = path.join(UPLOADS_DIR, 'chat');
 fs.mkdirSync(GALERIE_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '50mb' }));
+app.get('/uploads/galerie/:storedFileName', (req, _res, next) => {
+  const safeName = path.basename(req.params.storedFileName || '');
+  if (safeName) {
+    ensureGalerieFileOnDisk(safeName);
+  }
+  next();
+});
+app.use('/uploads/chat', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  next();
+});
 app.use('/uploads', express.static(UPLOADS_DIR));
 
 // In-memory data store with live state
@@ -58,6 +74,25 @@ let whatsappOutbox: Array<{
 let galerieEvenements: GalerieEvenement[] = [];
 let comptabiliteTransactions: ComptabiliteTransaction[] = [];
 let pastorBroadcasts: PastorBroadcastRecord[] = [];
+let pastorDelegations: PastorDelegation[] = [...INITIAL_PASTOR_DELEGATIONS];
+
+interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  userName?: string;
+  role?: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+let pushSubscriptions: PushSubscriptionRecord[] = [];
+let vapidKeys: { publicKey: string; privateKey: string } | null = null;
 
 // File-backed persistence to keep live data across server restarts
 const DB_FILE = path.join(process.cwd(), 'data-storage.json');
@@ -88,6 +123,11 @@ function loadStore() {
       if (Array.isArray(data.galerieEvenements)) galerieEvenements = data.galerieEvenements;
       if (Array.isArray(data.comptabiliteTransactions)) comptabiliteTransactions = data.comptabiliteTransactions;
       if (Array.isArray(data.pastorBroadcasts)) pastorBroadcasts = data.pastorBroadcasts;
+      if (Array.isArray(data.pastorDelegations) && data.pastorDelegations.length > 0) pastorDelegations = data.pastorDelegations;
+      if (Array.isArray(data.pushSubscriptions)) pushSubscriptions = data.pushSubscriptions;
+      if (data.vapidKeys && data.vapidKeys.publicKey && data.vapidKeys.privateKey) {
+        vapidKeys = data.vapidKeys;
+      }
     }
   } catch (err) {
     console.error('Erreur chargement data-storage.json:', err);
@@ -101,40 +141,77 @@ function ensurePastorMemberExists() {
   }
 }
 
+let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function buildStoreJson(): string {
+  return JSON.stringify({
+    members,
+    departments,
+    tribes,
+    tribeMembers,
+    gateMembers,
+    famillesHonneur,
+    familleInscriptions,
+    cultesPresences,
+    coeurCampagnes,
+    coeurDemandes,
+    cultesResumes,
+    rapportsSoumis,
+    rapportsSpeciaux,
+    products,
+    opportunities,
+    posts,
+    memberMessages,
+    whatsappOutbox,
+    galerieEvenements,
+    comptabiliteTransactions,
+    pastorBroadcasts,
+    pastorDelegations,
+    pushSubscriptions,
+    vapidKeys,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 function saveStore() {
   try {
-    const payload = {
-      members,
-      departments,
-      tribes,
-      tribeMembers,
-      gateMembers,
-      famillesHonneur,
-      familleInscriptions,
-      cultesPresences,
-      coeurCampagnes,
-      coeurDemandes,
-      cultesResumes,
-      rapportsSoumis,
-      rapportsSpeciaux,
-      products,
-      opportunities,
-      posts,
-      memberMessages,
-      whatsappOutbox,
-      galerieEvenements,
-      comptabiliteTransactions,
-      pastorBroadcasts,
-      updatedAt: new Date().toISOString(),
-    };
-    fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+    if (pendingSaveTimer) {
+      clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    fs.writeFileSync(DB_FILE, buildStoreJson(), 'utf-8');
   } catch (err) {
     console.error('Erreur sauvegarde data-storage.json:', err);
   }
 }
 
+function scheduleSaveStore() {
+  if (pendingSaveTimer) return;
+  pendingSaveTimer = setTimeout(() => {
+    pendingSaveTimer = null;
+    fs.writeFile(DB_FILE, buildStoreJson(), 'utf-8', (err) => {
+      if (err) console.error('Erreur sauvegarde asynchrone data-storage.json:', err);
+    });
+  }, 180);
+}
+
 loadStore();
 ensurePastorMemberExists();
+
+function initWebPushConfig() {
+  const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
+  const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (envPublic && envPrivate) {
+    vapidKeys = { publicKey: envPublic, privateKey: envPrivate };
+  } else if (!vapidKeys) {
+    vapidKeys = webpush.generateVAPIDKeys();
+    saveStore();
+  }
+  const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:contact@vasesconnect.org';
+  webpush.setVapidDetails(subject, vapidKeys.publicKey, vapidKeys.privateKey);
+}
+
+initWebPushConfig();
 
 // Lazy initialize Gemini AI client
 let aiClient: GoogleGenAI | null = null;
@@ -1230,6 +1307,91 @@ Renvoie les IDs exacts des membres, produits et opportunités qui correspondent.
 // MESSAGERIE TEMPS RÉEL ENTRE MEMBRES & POUSSÉE WHATSAPP
 // ==========================================
 const chatSocketsByUser = new Map<string, Set<WebSocket>>();
+const CHAT_SESSION_SECRET =
+  process.env.CHAT_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const CHAT_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+
+function signChatSessionToken(userId: string): string {
+  const payload = {
+    uid: userId,
+    iat: Date.now(),
+    exp: Date.now() + CHAT_TOKEN_TTL_MS,
+    nonce: crypto.randomBytes(8).toString('hex'),
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', CHAT_SESSION_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+function verifyChatSessionToken(token: string | undefined | null): string | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', CHAT_SESSION_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+
+  const bufProvided = Buffer.from(providedSig, 'utf8');
+  const bufExpected = Buffer.from(expectedSig, 'utf8');
+  if (bufProvided.length !== bufExpected.length) return null;
+  if (!crypto.timingSafeEqual(bufProvided, bufExpected)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
+    if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null;
+    return parsed.uid.trim();
+  } catch {
+    return null;
+  }
+}
+
+function extractChatTokenFromRequest(req: express.Request): string | null {
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const altHeader = typeof req.headers['x-chat-token'] === 'string' ? req.headers['x-chat-token'].trim() : '';
+  return altHeader || null;
+}
+
+function requireChatAuth(req: express.Request, res: express.Response): string | null {
+  const token = extractChatTokenFromRequest(req);
+  const callerId = verifyChatSessionToken(token);
+  if (!callerId) {
+    res.status(401).json({
+      error: 'Session de messagerie requise ou expirée. Veuillez reconnecter votre profil.',
+    });
+    return null;
+  }
+  return callerId;
+}
+
+function isKnownChatMember(userId: string): boolean {
+  if (!userId || userId.length > 128) return false;
+  ensurePastorMemberExists();
+  if (userId === PASTOR_USER_PROFILE.id) return true;
+  if (members.some((m) => m.id === userId)) return true;
+  if (tribeMembers.some((tm) => (tm.userId || `tm-user-${tm.id}`) === userId)) return true;
+  if (familleInscriptions.some((fi) => (fi.userId || `fam-user-${fi.id}`) === userId)) return true;
+  for (const dept of departments) {
+    if ((dept.membersList || []).some((dm) => (dm.memberId || `dept-user-${dm.id}`) === userId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isConversationParticipant(msg: MemberChatMessage, userId: string): boolean {
+  return msg.senderId === userId || msg.recipientId === userId;
+}
 
 function buildConversationId(a: string, b: string): string {
   return [a, b].sort().join('__');
@@ -1273,20 +1435,45 @@ function broadcastPresence() {
   }
 }
 
-function upsertMemberChatMessage(raw: Partial<MemberChatMessage>): { message: MemberChatMessage; created: boolean } {
+function upsertMemberChatMessage(
+  raw: Partial<MemberChatMessage>
+): { message: MemberChatMessage | null; created: boolean; forbidden?: boolean } {
   const senderId = String(raw.senderId || '').trim();
   const recipientId = String(raw.recipientId || '').trim();
   const content = String(raw.content || '').trim();
+  const imageUrl = typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl.trim() : undefined;
   const id = String(raw.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+
+  if (!senderId || !recipientId) {
+    return { message: null, created: false, forbidden: true };
+  }
 
   const existingIdx = memberMessages.findIndex((m) => m.id === id);
   if (existingIdx !== -1) {
-    return { message: memberMessages[existingIdx], created: false };
+    const existing = memberMessages[existingIdx];
+    if (existing.senderId !== senderId || existing.recipientId !== recipientId) {
+      return { message: null, created: false, forbidden: true };
+    }
+    return { message: existing, created: false };
   }
+
+  const replyTo =
+    raw.replyTo && raw.replyTo.id && raw.replyTo.senderName
+      ? {
+          id: String(raw.replyTo.id),
+          senderId: String(raw.replyTo.senderId || ''),
+          senderName: String(raw.replyTo.senderName),
+          content: String(raw.replyTo.content || '').slice(0, 180),
+          imageUrl: typeof raw.replyTo.imageUrl === 'string' ? raw.replyTo.imageUrl : undefined,
+        }
+      : undefined;
+
+  // Always compute canonical conversationId on the server from senderId & recipientId
+  const canonicalConvId = buildConversationId(senderId, recipientId);
 
   const msg: MemberChatMessage = {
     id,
-    conversationId: raw.conversationId || buildConversationId(senderId, recipientId),
+    conversationId: canonicalConvId,
     senderId,
     senderName: String(raw.senderName || 'Membre Vases Connect'),
     senderPhoto: raw.senderPhoto,
@@ -1296,6 +1483,9 @@ function upsertMemberChatMessage(raw: Partial<MemberChatMessage>): { message: Me
     recipientPhoto: raw.recipientPhoto,
     recipientPhone: raw.recipientPhone,
     content,
+    imageUrl,
+    replyTo,
+    reactions: raw.reactions,
     createdAt: raw.createdAt || new Date().toISOString(),
     readAt: raw.readAt,
     pushedToWhatsApp: raw.pushedToWhatsApp,
@@ -1307,8 +1497,59 @@ function upsertMemberChatMessage(raw: Partial<MemberChatMessage>): { message: Me
   };
 
   memberMessages.push(msg);
-  saveStore();
+  scheduleSaveStore();
   return { message: msg, created: true };
+}
+
+function toggleMessageReaction(
+  messageId: string,
+  userId: string,
+  userName: string,
+  emoji: string
+): { message: MemberChatMessage | null; forbidden?: boolean } {
+  const idx = memberMessages.findIndex((m) => m.id === messageId);
+  if (idx === -1) return { message: null };
+  const existing = memberMessages[idx];
+  if (!isConversationParticipant(existing, userId)) {
+    return { message: null, forbidden: true };
+  }
+
+  const cleanEmoji = emoji.trim().slice(0, 12);
+  if (!cleanEmoji) return { message: null };
+
+  const nextReactions: Record<string, Array<{ userId: string; userName: string }>> = {};
+  if (existing.reactions) {
+    for (const [k, list] of Object.entries(existing.reactions)) {
+      if (Array.isArray(list)) {
+        nextReactions[k] = [...list];
+      }
+    }
+  }
+
+  const currentForEmoji = nextReactions[cleanEmoji] || [];
+  const alreadyReactedWithSame = currentForEmoji.some((r) => r.userId === userId);
+
+  // Like Facebook Messenger: one reaction per user per message (toggle off if same, replace if different)
+  for (const [k, list] of Object.entries(nextReactions)) {
+    const filtered = list.filter((r) => r.userId !== userId);
+    if (filtered.length > 0) {
+      nextReactions[k] = filtered;
+    } else {
+      delete nextReactions[k];
+    }
+  }
+
+  if (!alreadyReactedWithSame) {
+    nextReactions[cleanEmoji] = [...(nextReactions[cleanEmoji] || []), { userId, userName }];
+  }
+
+  const updated: MemberChatMessage = {
+    ...existing,
+    reactions: Object.keys(nextReactions).length > 0 ? nextReactions : undefined,
+  };
+  memberMessages[idx] = updated;
+  scheduleSaveStore();
+  return { message: updated };
 }
 
 function normalizePhoneDigits(rawPhone?: string): string {
@@ -1323,16 +1564,45 @@ function normalizePhoneDigits(rawPhone?: string): string {
   return digits;
 }
 
+app.post('/api/chat/session', (req, res) => {
+  const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+  if (!userId) {
+    res.status(400).json({ error: 'Identifiant membre requis.' });
+    return;
+  }
+  if (!isKnownChatMember(userId)) {
+    res.status(404).json({ error: 'Profil membre introuvable sur le serveur.' });
+    return;
+  }
+  const token = signChatSessionToken(userId);
+  res.json({ success: true, userId, token });
+});
+
 app.get('/api/chat/messages', (req, res) => {
-  const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+  const callerId = requireChatAuth(req, res);
+  if (!callerId) return;
+
+  const requestedUserId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
   const peerId = typeof req.query.peerId === 'string' ? req.query.peerId.trim() : '';
 
-  let filtered = memberMessages;
-  if (userId && peerId) {
-    const convId = buildConversationId(userId, peerId);
-    filtered = memberMessages.filter((m) => m.conversationId === convId);
-  } else if (userId) {
-    filtered = memberMessages.filter((m) => m.senderId === userId || m.recipientId === userId);
+  if (requestedUserId && requestedUserId !== callerId) {
+    res.status(403).json({
+      error: 'Accès refusé : vous ne pouvez consulter que vos propres conversations privées.',
+    });
+    return;
+  }
+
+  let filtered: MemberChatMessage[];
+  if (peerId) {
+    const convId = buildConversationId(callerId, peerId);
+    filtered = memberMessages.filter(
+      (m) =>
+        m.conversationId === convId &&
+        ((m.senderId === callerId && m.recipientId === peerId) ||
+          (m.senderId === peerId && m.recipientId === callerId))
+    );
+  } else {
+    filtered = memberMessages.filter((m) => isConversationParticipant(m, callerId));
   }
 
   res.json({
@@ -1341,38 +1611,377 @@ app.get('/api/chat/messages', (req, res) => {
   });
 });
 
-app.post('/api/chat/messages', (req, res) => {
+// ==========================================
+// WEB PUSH NOTIFICATIONS (PWA NATIF SANS API WHATSAPP)
+// ==========================================
+
+function isValidPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint);
+    return (
+      parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function sendWebPushToUser(
+  userId: string,
+  payload: {
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+    icon?: string;
+    senderId?: string;
+    broadcastId?: string;
+  }
+): Promise<{
+  targetedDevices: number;
+  sentCount: number;
+  failedCount: number;
+  status: 'SENT' | 'NO_SUBSCRIPTION' | 'FAILED';
+  error?: string;
+}> {
+  const userSubs = pushSubscriptions.filter((s) => s.userId === userId);
+  if (userSubs.length === 0) {
+    return {
+      targetedDevices: 0,
+      sentCount: 0,
+      failedCount: 0,
+      status: 'NO_SUBSCRIPTION',
+    };
+  }
+
+  const serialized = JSON.stringify({
+    title: payload.title,
+    body: payload.body.slice(0, 240),
+    icon: payload.icon || '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    url: payload.url || '/#chat',
+    tag: payload.tag || 'vases-connect-msg',
+    senderId: payload.senderId,
+    broadcastId: payload.broadcastId,
+  });
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let lastError: string | undefined;
+  const expiredEndpoints = new Set<string>();
+
+  await Promise.all(
+    userSubs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys,
+          },
+          serialized,
+          { TTL: 60 * 60 * 24 }
+        );
+        sentCount += 1;
+      } catch (err: unknown) {
+        failedCount += 1;
+        const statusCode =
+          typeof err === 'object' && err !== null && 'statusCode' in err
+            ? Number((err as { statusCode?: number }).statusCode)
+            : undefined;
+        if (statusCode === 404 || statusCode === 410) {
+          expiredEndpoints.add(sub.endpoint);
+        }
+        lastError = err instanceof Error ? err.message : 'Erreur envoi Push';
+      }
+    })
+  );
+
+  if (expiredEndpoints.size > 0) {
+    pushSubscriptions = pushSubscriptions.filter((s) => !expiredEndpoints.has(s.endpoint));
+    saveStore();
+  }
+
+  return {
+    targetedDevices: userSubs.length,
+    sentCount,
+    failedCount,
+    status: sentCount > 0 ? 'SENT' : 'FAILED',
+    error: sentCount > 0 ? undefined : lastError,
+  };
+}
+
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  res.json({
+    enabled: Boolean(vapidKeys?.publicKey),
+    publicKey: vapidKeys?.publicKey || '',
+  });
+});
+
+app.get('/api/push/status', (req, res) => {
+  const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+  const uniqueUsers = new Set(pushSubscriptions.map((s) => s.userId)).size;
+  if (!userId) {
+    res.json({
+      subscribed: false,
+      deviceCount: 0,
+      totalSubscribedDevices: pushSubscriptions.length,
+      totalSubscribedMembers: uniqueUsers,
+    });
+    return;
+  }
+  const userSubs = pushSubscriptions.filter((s) => s.userId === userId);
+  res.json({
+    subscribed: userSubs.length > 0,
+    deviceCount: userSubs.length,
+    totalSubscribedDevices: pushSubscriptions.length,
+    totalSubscribedMembers: uniqueUsers,
+  });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
   const body = req.body || {};
-  if (!body.senderId || !body.recipientId || !String(body.content || '').trim()) {
+  const userId = String(body.userId || '').trim();
+  const sub = body.subscription;
+
+  if (
+    !userId ||
+    !sub ||
+    typeof sub.endpoint !== 'string' ||
+    !isValidPushEndpoint(sub.endpoint) ||
+    !sub.keys ||
+    typeof sub.keys.p256dh !== 'string' ||
+    typeof sub.keys.auth !== 'string'
+  ) {
+    res.status(400).json({ error: 'Abonnement Web Push invalide.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const existingIdx = pushSubscriptions.findIndex((s) => s.endpoint === sub.endpoint);
+  const record: PushSubscriptionRecord = {
+    id: existingIdx !== -1 ? pushSubscriptions[existingIdx].id : `push-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    userId,
+    userName: body.userName ? String(body.userName).trim() : undefined,
+    role: body.role ? String(body.role).trim() : undefined,
+    endpoint: sub.endpoint,
+    keys: {
+      p256dh: sub.keys.p256dh,
+      auth: sub.keys.auth,
+    },
+    userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 180) : undefined,
+    createdAt: existingIdx !== -1 ? pushSubscriptions[existingIdx].createdAt : now,
+    updatedAt: now,
+  };
+
+  if (existingIdx !== -1) {
+    pushSubscriptions[existingIdx] = record;
+  } else {
+    pushSubscriptions.unshift(record);
+  }
+  saveStore();
+
+  const deviceCount = pushSubscriptions.filter((s) => s.userId === userId).length;
+  res.json({
+    success: true,
+    deviceCount,
+    totalSubscribedMembers: new Set(pushSubscriptions.map((s) => s.userId)).size,
+  });
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const body = req.body || {};
+  const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+  const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+
+  const before = pushSubscriptions.length;
+  if (endpoint) {
+    pushSubscriptions = pushSubscriptions.filter((s) => s.endpoint !== endpoint);
+  } else if (userId) {
+    pushSubscriptions = pushSubscriptions.filter((s) => s.userId !== userId);
+  }
+
+  if (pushSubscriptions.length !== before) {
+    saveStore();
+  }
+
+  res.json({
+    success: true,
+    deviceCount: userId ? pushSubscriptions.filter((s) => s.userId === userId).length : 0,
+  });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  const userId = String(req.body?.userId || '').trim();
+  if (!userId) {
+    res.status(400).json({ error: 'userId requis.' });
+    return;
+  }
+  const result = await sendWebPushToUser(userId, {
+    title: 'Vases Connect • Notifications actives',
+    body: 'Gloire à Dieu ! Vous recevrez désormais les messages du Pasteur et des membres directement sur cet appareil.',
+    url: '/#chat',
+    tag: `vases-test-${Date.now()}`,
+  });
+  if (result.status === 'NO_SUBSCRIPTION') {
+    res.status(404).json({ error: "Aucun appareil abonné pour ce compte pour l'instant." });
+    return;
+  }
+  res.json({ success: result.sentCount > 0, ...result });
+});
+
+app.post(
+  '/api/chat/upload',
+  express.raw({ type: '*/*', limit: '15mb' }),
+  (req, res) => {
+    const callerId = requireChatAuth(req, res);
+    if (!callerId) return;
+
+    try {
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+      if (!bodyBuffer || bodyBuffer.length === 0) {
+        res.status(400).json({ error: 'Image vide ou illisible.' });
+        return;
+      }
+
+      const rawName = String(req.headers['x-file-name'] || '');
+      const mimeType = String(req.headers['x-mime-type'] || req.headers['content-type'] || '').toLowerCase();
+      const isSafeImageMime = mimeType.startsWith('image/') && !mimeType.includes('svg');
+      const isSafeImageExt = /\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(rawName);
+      if (!isSafeImageMime && !(isSafeImageExt && (!mimeType || mimeType === 'application/octet-stream'))) {
+        res.status(400).json({ error: 'Seules les images sont acceptées dans le chat.' });
+        return;
+      }
+
+      const ext = guessMediaExtension(mimeType || 'image/jpeg', rawName || 'photo');
+      const storedName = `chatimg-${crypto.randomBytes(16).toString('hex')}${ext}`;
+      const targetPath = path.join(CHAT_UPLOADS_DIR, path.basename(storedName));
+      fs.writeFileSync(targetPath, bodyBuffer);
+      res.json({ success: true, imageUrl: `/uploads/chat/${path.basename(storedName)}` });
+    } catch (err) {
+      console.error('Erreur upload image chat:', err);
+      res.status(500).json({ error: "Impossible d'envoyer l'image." });
+    }
+  }
+);
+
+app.post('/api/chat/messages', (req, res) => {
+  const callerId = requireChatAuth(req, res);
+  if (!callerId) return;
+
+  const body = req.body || {};
+  const requestedSenderId = body.senderId ? String(body.senderId).trim() : callerId;
+  if (requestedSenderId !== callerId) {
+    res.status(403).json({
+      error: "Action non autorisée : vous ne pouvez pas envoyer un message au nom d'un autre membre.",
+    });
+    return;
+  }
+
+  const recipientId = body.recipientId ? String(body.recipientId).trim() : '';
+  const hasText = Boolean(String(body.content || '').trim());
+  const hasImage = Boolean(typeof body.imageUrl === 'string' && body.imageUrl.trim());
+  if (!recipientId || (!hasText && !hasImage)) {
     res.status(400).json({ error: 'Expéditeur, destinataire et message requis.' });
     return;
   }
 
-  const { message, created } = upsertMemberChatMessage(body);
+  const { message, created, forbidden } = upsertMemberChatMessage({
+    ...body,
+    senderId: callerId,
+    recipientId,
+  });
+  if (forbidden || !message) {
+    res.status(403).json({ error: 'Action non autorisée sur cette conversation.' });
+    return;
+  }
+
   if (created) {
     const event = { type: 'chat:message', message };
     sendToUserSockets(message.senderId, event);
     if (message.recipientId !== message.senderId) {
       sendToUserSockets(message.recipientId, event);
+      sendWebPushToUser(message.recipientId, {
+        title: `💬 ${message.senderName}`,
+        body: message.content || '📷 Vous a envoyé une photo',
+        url: '/#chat',
+        tag: `vases-chat-${message.conversationId}`,
+        icon: message.senderPhoto || '/pwa-192x192.png',
+        senderId: message.senderId,
+      }).catch(() => {});
     }
   }
 
   res.json({ success: true, message, created });
 });
 
-app.post('/api/chat/read', (req, res) => {
-  const { userId, peerId } = req.body || {};
-  if (!userId || !peerId) {
-    res.status(400).json({ error: 'userId et peerId requis.' });
+app.post('/api/chat/react', (req, res) => {
+  const callerId = requireChatAuth(req, res);
+  if (!callerId) return;
+
+  const { messageId, userId, userName, emoji } = req.body || {};
+  const requestedUserId = userId ? String(userId).trim() : callerId;
+  if (requestedUserId !== callerId) {
+    res.status(403).json({ error: 'Action non autorisée.' });
+    return;
+  }
+  if (!messageId || !emoji) {
+    res.status(400).json({ error: 'messageId et emoji requis.' });
     return;
   }
 
-  const convId = buildConversationId(String(userId), String(peerId));
+  const { message: updated, forbidden } = toggleMessageReaction(
+    String(messageId),
+    callerId,
+    String(userName || 'Membre'),
+    String(emoji)
+  );
+  if (forbidden) {
+    res.status(403).json({
+      error: 'Accès refusé : vous ne faites pas partie de cette conversation privée.',
+    });
+    return;
+  }
+  if (!updated) {
+    res.status(404).json({ error: 'Message introuvable.' });
+    return;
+  }
+  const event = { type: 'chat:reaction', message: updated };
+  sendToUserSockets(updated.senderId, event);
+  if (updated.recipientId !== updated.senderId) {
+    sendToUserSockets(updated.recipientId, event);
+  }
+  res.json({ success: true, message: updated });
+});
+
+app.post('/api/chat/read', (req, res) => {
+  const callerId = requireChatAuth(req, res);
+  if (!callerId) return;
+
+  const { userId, peerId } = req.body || {};
+  const requestedUserId = userId ? String(userId).trim() : callerId;
+  if (requestedUserId !== callerId) {
+    res.status(403).json({ error: 'Action non autorisée.' });
+    return;
+  }
+  const cleanPeerId = peerId ? String(peerId).trim() : '';
+  if (!cleanPeerId) {
+    res.status(400).json({ error: 'peerId requis.' });
+    return;
+  }
+
+  const convId = buildConversationId(callerId, cleanPeerId);
   const now = new Date().toISOString();
   let updatedCount = 0;
 
   memberMessages = memberMessages.map((m) => {
-    if (m.conversationId === convId && m.recipientId === userId && !m.readAt) {
+    if (
+      m.conversationId === convId &&
+      m.senderId === cleanPeerId &&
+      m.recipientId === callerId &&
+      !m.readAt
+    ) {
       updatedCount += 1;
       return { ...m, readAt: now };
     }
@@ -1380,10 +1989,12 @@ app.post('/api/chat/read', (req, res) => {
   });
 
   if (updatedCount > 0) {
-    saveStore();
-    const readEvent = { type: 'chat:read', conversationId: convId, readerId: userId, readAt: now };
-    sendToUserSockets(String(userId), readEvent);
-    sendToUserSockets(String(peerId), readEvent);
+    scheduleSaveStore();
+    const readEvent = { type: 'chat:read', conversationId: convId, readerId: callerId, readAt: now };
+    sendToUserSockets(callerId, readEvent);
+    if (cleanPeerId !== callerId) {
+      sendToUserSockets(cleanPeerId, readEvent);
+    }
   }
 
   res.json({ success: true, updatedCount, readAt: now });
@@ -1530,6 +2141,9 @@ async function deliverWhatsAppMessage(params: {
 }
 
 app.post('/api/chat/push-whatsapp', async (req, res) => {
+  const callerId = requireChatAuth(req, res);
+  if (!callerId) return;
+
   const {
     messageId,
     senderId,
@@ -1542,6 +2156,19 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
 
   const existingIdx = memberMessages.findIndex((m) => m.id === messageId);
   const existingMsg = existingIdx !== -1 ? memberMessages[existingIdx] : undefined;
+
+  if (existingMsg && !isConversationParticipant(existingMsg, callerId)) {
+    res.status(403).json({
+      error: 'Accès refusé : vous ne pouvez pas consulter ou relayer la conversation d’autres membres.',
+    });
+    return;
+  }
+  if (!existingMsg && senderId && String(senderId).trim() !== callerId) {
+    res.status(403).json({
+      error: "Action non autorisée : vous ne pouvez pas envoyer un message au nom d'un autre membre.",
+    });
+    return;
+  }
 
   const targetMember = members.find((m) => m.id === (existingMsg?.recipientId || recipientId));
   const rawPhone =
@@ -1586,10 +2213,10 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
       whatsAppTargetPhone: delivery.formattedPhone,
     };
     memberMessages[existingIdx] = updatedMessage;
-  } else if (senderId && recipientId) {
+  } else if (recipientId) {
     const resMsg = upsertMemberChatMessage({
       id: messageId,
-      senderId,
+      senderId: callerId,
       senderName: finalSenderName,
       recipientId,
       recipientName: finalRecipientName,
@@ -1601,7 +2228,9 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
       whatsAppDeliveryMode: delivery.deliveryMode,
       whatsAppTargetPhone: delivery.formattedPhone,
     });
-    updatedMessage = resMsg.message;
+    if (resMsg.message) {
+      updatedMessage = resMsg.message;
+    }
   }
 
   saveStore();
@@ -1642,7 +2271,8 @@ app.post('/api/pastor/broadcast', async (req, res) => {
   const title = body.title ? String(body.title).trim() : undefined;
   const targetScope: PastorBroadcastTargetScope = body.targetScope || 'TOUS';
   const targetFilterValue = body.targetFilterValue ? String(body.targetFilterValue).trim() : undefined;
-  const pushWhatsApp = body.pushWhatsApp !== false;
+  const pushWhatsApp = body.pushWhatsApp === true;
+  const pushNotification = body.pushNotification !== false;
 
   if (!rawContent) {
     res.status(400).json({ error: 'Veuillez écrire le message pastoral à diffuser.' });
@@ -1798,6 +2428,7 @@ app.post('/api/pastor/broadcast', async (req, res) => {
       broadcastId,
       broadcastTitle: title,
     });
+    if (!message) continue;
 
     const event = { type: 'chat:message', message };
     sendToUserSockets(target.id, event);
@@ -1806,16 +2437,39 @@ app.post('/api/pastor/broadcast', async (req, res) => {
     createdMessages.push({ target, msg: message, cleanDigits });
   }
 
-  // 2. Poussée automatique vers WhatsApp par lots contrôlés (sans quitter la plateforme)
+  // 2. Envoi des notifications Push PWA natives + poussée optionnelle WhatsApp par lots contrôlés
   let whatsappDirectCount = 0;
   let whatsappQueuedCount = 0;
   let missingPhoneCount = 0;
+  let pushDeliveredCount = 0;
+  let pushTargetedDevicesCount = 0;
 
   const BATCH_SIZE = 5;
   for (let i = 0; i < createdMessages.length; i += BATCH_SIZE) {
     const batch = createdMessages.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
       batch.map(async ({ target, msg, cleanDigits }): Promise<PastorBroadcastRecipientStatus> => {
+        let pushStatus: PastorBroadcastRecipientStatus['pushStatus'] = 'NOT_REQUESTED';
+        let pushDeviceCount = 0;
+
+        if (pushNotification) {
+          const pushRes = await sendWebPushToUser(target.id, {
+            title: title ? `🕊️ ${title}` : `🕊️ Message du ${senderName}`,
+            body: rawContent,
+            url: '/#chat',
+            tag: `vases-broadcast-${broadcastId}`,
+            icon: senderPhoto || '/pwa-192x192.png',
+            senderId,
+            broadcastId,
+          });
+          pushStatus = pushRes.status;
+          pushDeviceCount = pushRes.sentCount;
+          pushTargetedDevicesCount += pushRes.targetedDevices;
+          if (pushRes.sentCount > 0) {
+            pushDeliveredCount += 1;
+          }
+        }
+
         if (!pushWhatsApp) {
           return {
             memberId: target.id,
@@ -1824,6 +2478,8 @@ app.post('/api/pastor/broadcast', async (req, res) => {
             inboxDelivered: true,
             messageId: msg.id,
             whatsappStatus: 'NOT_REQUESTED',
+            pushStatus,
+            pushDeviceCount,
           };
         }
 
@@ -1836,6 +2492,8 @@ app.post('/api/pastor/broadcast', async (req, res) => {
             inboxDelivered: true,
             messageId: msg.id,
             whatsappStatus: 'SKIPPED_NO_PHONE',
+            pushStatus,
+            pushDeviceCount,
           };
         }
 
@@ -1879,6 +2537,8 @@ app.post('/api/pastor/broadcast', async (req, res) => {
           messageId: msg.id,
           whatsappStatus: delivery.deliveredDirectly ? 'DIRECT' : 'QUEUED',
           gatewayProvider: delivery.provider,
+          pushStatus,
+          pushDeviceCount,
           error: delivery.gatewayError,
         };
       })
@@ -1897,11 +2557,14 @@ app.post('/api/pastor/broadcast', async (req, res) => {
     targetFilterValue,
     targetLabel,
     pushWhatsApp,
+    pushNotification,
     totalTargeted: targets.length,
     inboxDeliveredCount: createdMessages.length,
     whatsappDirectCount,
     whatsappQueuedCount,
     missingPhoneCount,
+    pushDeliveredCount,
+    pushTargetedDevicesCount,
     gatewayConfigured: isWhatsAppGatewayConfigured(),
     recipients: recipientStatuses,
     createdAt,
@@ -2017,6 +2680,247 @@ function guessMediaExtension(mimeType: string, originalName: string): string {
   return '.jpg';
 }
 
+interface GalerieArchiveEntry {
+  mediaId: string;
+  storedFileName: string;
+  mimeType: string;
+  fileName: string;
+  base64: string;
+  savedAt: string;
+}
+
+const GALERIE_ARCHIVE_FILE = path.join(process.cwd(), 'galerie-media-archive.json');
+let galerieMediaArchive: Record<string, GalerieArchiveEntry> = {};
+
+function loadGalerieArchive() {
+  try {
+    if (fs.existsSync(GALERIE_ARCHIVE_FILE)) {
+      const raw = fs.readFileSync(GALERIE_ARCHIVE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        galerieMediaArchive = parsed;
+      }
+    }
+  } catch (err) {
+    console.error('Erreur chargement galerie-media-archive.json:', err);
+  }
+}
+
+function saveGalerieArchive() {
+  try {
+    fs.writeFileSync(GALERIE_ARCHIVE_FILE, JSON.stringify(galerieMediaArchive), 'utf-8');
+  } catch (err) {
+    console.error('Erreur sauvegarde galerie-media-archive.json:', err);
+  }
+}
+
+function ensureGalerieFileOnDisk(storedFileNameOrId: string): string | null {
+  const safeName = path.basename(storedFileNameOrId || '');
+  if (!safeName) return null;
+  const directPath = path.join(GALERIE_UPLOADS_DIR, safeName);
+  if (fs.existsSync(directPath)) return directPath;
+
+  const entry =
+    galerieMediaArchive[safeName] ||
+    Object.values(galerieMediaArchive).find(
+      (e) => e.storedFileName === safeName || e.mediaId === safeName
+    );
+  if (!entry || !entry.base64) return null;
+
+  try {
+    const targetPath = path.join(GALERIE_UPLOADS_DIR, path.basename(entry.storedFileName));
+    fs.writeFileSync(targetPath, Buffer.from(entry.base64, 'base64'));
+    return targetPath;
+  } catch (err) {
+    console.error('Erreur réhydratation média galerie:', err);
+    return null;
+  }
+}
+
+function persistDataUrlToGalerieArchive(item: GalerieMediaItem): GalerieMediaItem {
+  const cleanItem: GalerieMediaItem = { ...item, pendingSync: false };
+  const dataUrl = item.backupDataUrl;
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+    return cleanItem;
+  }
+
+  const match = /^data:([^;]+);base64,(.+)$/i.exec(dataUrl);
+  if (!match) return cleanItem;
+
+  const mime = match[1].toLowerCase();
+  if (mime.includes('svg')) return cleanItem;
+  const base64 = match[2];
+  const buffer = Buffer.from(base64, 'base64');
+  if (buffer.length === 0) return cleanItem;
+
+  const ext = guessMediaExtension(mime, item.fileName || 'photo');
+  const storedFileName = item.storedFileName
+    ? path.basename(item.storedFileName)
+    : `${item.id || `galm-${Date.now()}`}${ext}`;
+  const targetPath = path.join(GALERIE_UPLOADS_DIR, storedFileName);
+
+  try {
+    fs.writeFileSync(targetPath, buffer);
+    if (buffer.length <= 6 * 1024 * 1024) {
+      galerieMediaArchive[storedFileName] = {
+        mediaId: cleanItem.id,
+        storedFileName,
+        mimeType: mime,
+        fileName: cleanItem.fileName || storedFileName,
+        base64,
+        savedAt: new Date().toISOString(),
+      };
+      saveGalerieArchive();
+    }
+  } catch (err) {
+    console.error('Erreur persistance backupDataUrl galerie:', err);
+  }
+
+  const normalized: GalerieMediaItem = {
+    ...cleanItem,
+    storedFileName,
+    url: `/uploads/galerie/${storedFileName}`,
+    sizeBytes: cleanItem.sizeBytes || buffer.length,
+  };
+  delete normalized.backupDataUrl;
+  return normalized;
+}
+
+loadGalerieArchive();
+Object.keys(galerieMediaArchive).forEach((key) => {
+  ensureGalerieFileOnDisk(key);
+});
+
+function normalizeGalerieAuthText(value?: string | null): string {
+  return (value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function cleanGaleriePhone(phone?: string | null): string {
+  return (phone || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
+}
+
+function isServerComDeptId(deptId?: string | null): boolean {
+  const norm = normalizeGalerieAuthText(deptId);
+  return norm === 'communication' || norm === 'com';
+}
+
+function isServerComDeptName(deptName?: string | null): boolean {
+  const norm = normalizeGalerieAuthText(deptName);
+  if (!norm) return false;
+  if (norm.includes('communication')) return true;
+  return /(^|[^a-z0-9])com([^a-z0-9]|$)/.test(norm);
+}
+
+function resolveGalerieAccessForRequest(req: express.Request): {
+  allowed: boolean;
+  roleLabel: string | null;
+} {
+  const userId = String(req.headers['x-user-id'] || req.query.userId || '').trim();
+  const delegationId = String(req.headers['x-delegation-id'] || req.query.delegationId || '').trim();
+
+  const user = userId ? members.find((m) => m.id === userId) || null : null;
+  if (user?.role === 'PASTEUR') {
+    return { allowed: true, roleLabel: 'Pasteur' };
+  }
+
+  if (delegationId) {
+    const del = pastorDelegations.find((d) => d.id === delegationId) || null;
+    if (
+      del &&
+      del.actif !== false &&
+      del.typePortion === 'RESPONSABLE_DEPARTEMENT' &&
+      isServerComDeptName(`${del.titreRole || ''} ${del.entiteAssociee || ''}`)
+    ) {
+      return { allowed: true, roleLabel: 'Responsable de la Com' };
+    }
+    if (del && del.actif !== false && del.typePortion !== 'RESPONSABLE_DEPARTEMENT') {
+      return { allowed: false, roleLabel: null };
+    }
+  }
+
+  if (!user) {
+    return { allowed: false, roleLabel: null };
+  }
+
+  const hasComInProfile =
+    isServerComDeptId(user.departmentId) ||
+    (Array.isArray(user.departmentIds) && user.departmentIds.some((id) => isServerComDeptId(id))) ||
+    isServerComDeptName(user.departmentName) ||
+    (Array.isArray(user.departmentNames) && user.departmentNames.some((n) => isServerComDeptName(n)));
+
+  if (hasComInProfile) {
+    return {
+      allowed: true,
+      roleLabel: user.role === 'RESPONSABLE' ? 'Responsable de la Com' : 'Membre de la Com',
+    };
+  }
+
+  const userFullName = normalizeGalerieAuthText(`${user.firstName} ${user.lastName}`);
+  const userFullNameRev = normalizeGalerieAuthText(`${user.lastName} ${user.firstName}`);
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const userPhone = cleanGaleriePhone(user.phone);
+
+  const comDepts = departments.filter(
+    (d) => isServerComDeptId(d.id) || isServerComDeptName(d.name)
+  );
+
+  for (const dept of comDepts) {
+    const leaderPhone = cleanGaleriePhone(dept.leaderPhone);
+    const leaderEmail = (dept.leaderEmail || '').trim().toLowerCase();
+    const leaderName = normalizeGalerieAuthText(dept.leaderName);
+
+    if (
+      (leaderPhone && userPhone && leaderPhone === userPhone) ||
+      (leaderEmail && userEmail && leaderEmail === userEmail) ||
+      (leaderName && userFullName && (leaderName === userFullName || leaderName === userFullNameRev))
+    ) {
+      return { allowed: true, roleLabel: 'Responsable de la Com' };
+    }
+
+    for (const dm of dept.membersList || []) {
+      const dmPhone = cleanGaleriePhone(dm.telephone);
+      const dmEmail = (dm.email || '').trim().toLowerCase();
+      const dmName = normalizeGalerieAuthText(`${dm.prenom} ${dm.nom}`);
+      const dmNameRev = normalizeGalerieAuthText(`${dm.nom} ${dm.prenom}`);
+
+      if (
+        (dm.id && dm.id === user.id) ||
+        (dmPhone && userPhone && dmPhone === userPhone) ||
+        (dmEmail && userEmail && dmEmail === userEmail) ||
+        (dmName && userFullName && (dmName === userFullName || dmNameRev === userFullName))
+      ) {
+        const isLeader = normalizeGalerieAuthText(dm.roleInDepartment).includes('responsable');
+        return {
+          allowed: true,
+          roleLabel: isLeader ? 'Responsable de la Com' : 'Membre de la Com',
+        };
+      }
+    }
+  }
+
+  return { allowed: false, roleLabel: null };
+}
+
+function requireGalerieComOrPastor(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const access = resolveGalerieAccessForRequest(req);
+  if (!access.allowed) {
+    res.status(403).json({
+      error:
+        'Accès refusé : seuls le Pasteur, le Responsable de la Com et les membres de la Com peuvent ajouter ou télécharger des photos et vidéos dans Vases Galerie.',
+    });
+    return;
+  }
+  next();
+}
+
 app.get('/api/galerie', (_req, res) => {
   const sorted = [...galerieEvenements].sort((a, b) => {
     const dateDiff = (b.date || '').localeCompare(a.date || '');
@@ -2026,8 +2930,47 @@ app.get('/api/galerie', (_req, res) => {
   res.json({ evenements: sorted });
 });
 
+app.get('/api/galerie/media/:mediaId', (req, res) => {
+  const mediaId = String(req.params.mediaId || '').trim();
+  const entry =
+    Object.values(galerieMediaArchive).find(
+      (e) => e.mediaId === mediaId || e.storedFileName === mediaId
+    ) || null;
+
+  if (entry) {
+    const diskPath = ensureGalerieFileOnDisk(entry.storedFileName);
+    if (diskPath && fs.existsSync(diskPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.type(entry.mimeType || 'image/jpeg');
+      res.sendFile(diskPath);
+      return;
+    }
+    const buf = Buffer.from(entry.base64, 'base64');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.type(entry.mimeType || 'image/jpeg');
+    res.send(buf);
+    return;
+  }
+
+  // Try matching from galerieEvenements storedFileName
+  for (const evt of galerieEvenements) {
+    const found = evt.media.find((m) => m.id === mediaId || m.storedFileName === mediaId);
+    if (found?.storedFileName) {
+      const diskPath = path.join(GALERIE_UPLOADS_DIR, path.basename(found.storedFileName));
+      if (fs.existsSync(diskPath)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.sendFile(diskPath);
+        return;
+      }
+    }
+  }
+
+  res.status(404).json({ error: 'Média introuvable dans Vases Galerie.' });
+});
+
 app.post(
   '/api/galerie/upload',
+  requireGalerieComOrPastor,
   express.raw({ type: '*/*', limit: '250mb' }),
   (req, res) => {
     try {
@@ -2043,13 +2986,17 @@ app.post(
         decodedName = decodeURIComponent(rawNameHeader);
       } catch {}
       const cleanOriginalName = path.basename(decodedName).replace(/[^\w.\- ()À-ÿ]/g, '_') || 'media';
-      const mimeType = String(req.headers['x-mime-type'] || req.headers['content-type'] || 'application/octet-stream');
+      const mimeType = String(req.headers['x-mime-type'] || req.headers['content-type'] || 'application/octet-stream')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const isGenericMime = !mimeType || mimeType === 'application/octet-stream';
       const isVideo =
-        mimeType.toLowerCase().startsWith('video/') ||
-        /\.(mp4|mov|webm|mkv|avi|m4v|3gp)$/i.test(cleanOriginalName);
+        mimeType.startsWith('video/') ||
+        (isGenericMime && /\.(mp4|mov|webm|mkv|avi|m4v|3gp)$/i.test(cleanOriginalName));
       const isImage =
-        mimeType.toLowerCase().startsWith('image/') ||
-        /\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(cleanOriginalName);
+        (mimeType.startsWith('image/') && !mimeType.includes('svg')) ||
+        (isGenericMime && /\.(jpg|jpeg|png|webp|gif|avif|heic)$/i.test(cleanOriginalName));
 
       if (!isVideo && !isImage) {
         res.status(400).json({ error: 'Seuls les fichiers image et vidéo sont acceptés dans Vases Galerie.' });
@@ -2057,10 +3004,30 @@ app.post(
       }
 
       const ext = guessMediaExtension(mimeType, cleanOriginalName);
-      const id = `galm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const requestedId =
+        typeof req.headers['x-media-id'] === 'string' && req.headers['x-media-id'].trim()
+          ? req.headers['x-media-id'].trim().replace(/[^\w-]/g, '')
+          : '';
+      const id = requestedId || `galm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const storedFileName = `${id}${ext}`;
       const targetPath = path.join(GALERIE_UPLOADS_DIR, storedFileName);
       fs.writeFileSync(targetPath, bodyBuffer);
+
+      const finalMime =
+        mimeType === 'application/octet-stream' ? (isVideo ? 'video/mp4' : 'image/jpeg') : mimeType;
+
+      // Permanent server-side image archive backup (<= 6MB)
+      if (!isVideo && bodyBuffer.length <= 6 * 1024 * 1024) {
+        galerieMediaArchive[storedFileName] = {
+          mediaId: id,
+          storedFileName,
+          mimeType: finalMime,
+          fileName: cleanOriginalName,
+          base64: bodyBuffer.toString('base64'),
+          savedAt: new Date().toISOString(),
+        };
+        saveGalerieArchive();
+      }
 
       const mediaItem: GalerieMediaItem = {
         id,
@@ -2068,8 +3035,9 @@ app.post(
         url: `/uploads/galerie/${storedFileName}`,
         storedFileName,
         fileName: cleanOriginalName,
-        mimeType: mimeType === 'application/octet-stream' ? (isVideo ? 'video/mp4' : 'image/jpeg') : mimeType,
+        mimeType: finalMime,
         sizeBytes: bodyBuffer.length,
+        pendingSync: false,
         createdAt: new Date().toISOString(),
       };
 
@@ -2081,7 +3049,7 @@ app.post(
   }
 );
 
-app.post('/api/galerie', (req, res) => {
+app.post('/api/galerie', requireGalerieComOrPastor, (req, res) => {
   const { id, titre, date, description, lieu, categorie, media, createdBy, createdByPhoto } = req.body || {};
   const cleanTitre = String(titre || '').trim();
   const cleanDate = String(date || '').trim();
@@ -2091,14 +3059,18 @@ app.post('/api/galerie', (req, res) => {
     return;
   }
 
-  const incomingMedia: GalerieMediaItem[] = Array.isArray(media) ? media : [];
+  const rawIncomingMedia: GalerieMediaItem[] = Array.isArray(media) ? media : [];
+  const incomingMedia = rawIncomingMedia.map(persistDataUrlToGalerieArchive);
   const existingIdx = id ? galerieEvenements.findIndex((e) => e.id === id) : -1;
 
   if (existingIdx !== -1) {
     const existing = galerieEvenements[existingIdx];
     const mergedMedia = [...existing.media];
     incomingMedia.forEach((item) => {
-      if (!mergedMedia.some((m) => m.id === item.id)) {
+      const mIdx = mergedMedia.findIndex((m) => m.id === item.id);
+      if (mIdx !== -1) {
+        mergedMedia[mIdx] = { ...mergedMedia[mIdx], ...item };
+      } else {
         mergedMedia.push(item);
       }
     });
@@ -2139,18 +3111,73 @@ app.post('/api/galerie', (req, res) => {
   res.json({ success: true, evenement: created });
 });
 
-app.post('/api/galerie/:id/media', (req, res) => {
+app.post('/api/galerie/sync', requireGalerieComOrPastor, (req, res) => {
+  const incomingList: GalerieEvenement[] = Array.isArray(req.body?.evenements)
+    ? req.body.evenements
+    : [];
+  let addedOrUpdated = 0;
+
+  incomingList.forEach((evt) => {
+    if (!evt || !evt.id || !evt.titre || !evt.date) return;
+    const normalizedMedia = Array.isArray(evt.media)
+      ? evt.media.map(persistDataUrlToGalerieArchive)
+      : [];
+    const existingIdx = galerieEvenements.findIndex((e) => e.id === evt.id);
+    if (existingIdx === -1) {
+      const firstImage = normalizedMedia.find((m) => m.type === 'IMAGE');
+      galerieEvenements.unshift({
+        ...evt,
+        media: normalizedMedia,
+        coverUrl: firstImage?.url || normalizedMedia[0]?.url || evt.coverUrl,
+      });
+      addedOrUpdated += 1;
+    } else {
+      const existing = galerieEvenements[existingIdx];
+      const mergedMedia = [...existing.media];
+      let mediaChanged = false;
+      normalizedMedia.forEach((item) => {
+        if (!mergedMedia.some((m) => m.id === item.id)) {
+          mergedMedia.push(item);
+          mediaChanged = true;
+        }
+      });
+      if (mediaChanged) {
+        const firstImage = mergedMedia.find((m) => m.type === 'IMAGE');
+        galerieEvenements[existingIdx] = {
+          ...existing,
+          media: mergedMedia,
+          coverUrl: existing.coverUrl || firstImage?.url || mergedMedia[0]?.url,
+        };
+        addedOrUpdated += 1;
+      }
+    }
+  });
+
+  if (addedOrUpdated > 0) {
+    saveStore();
+  }
+
+  const sorted = [...galerieEvenements].sort((a, b) => {
+    const dateDiff = (b.date || '').localeCompare(a.date || '');
+    if (dateDiff !== 0) return dateDiff;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
+  res.json({ success: true, evenements: sorted, syncedCount: addedOrUpdated });
+});
+
+app.post('/api/galerie/:id/media', requireGalerieComOrPastor, (req, res) => {
   const { id } = req.params;
   const idx = galerieEvenements.findIndex((e) => e.id === id);
   if (idx === -1) {
     res.status(404).json({ error: 'Boîte événement introuvable.' });
     return;
   }
-  const incoming: GalerieMediaItem[] = Array.isArray(req.body?.media)
+  const rawIncoming: GalerieMediaItem[] = Array.isArray(req.body?.media)
     ? req.body.media
     : req.body?.item
     ? [req.body.item]
     : [];
+  const incoming = rawIncoming.map(persistDataUrlToGalerieArchive);
 
   const existing = galerieEvenements[idx];
   const merged = [...existing.media];
@@ -2170,7 +3197,7 @@ app.post('/api/galerie/:id/media', (req, res) => {
   res.json({ success: true, evenement: updated });
 });
 
-app.delete('/api/galerie/:eventId/media/:mediaId', (req, res) => {
+app.delete('/api/galerie/:eventId/media/:mediaId', requireGalerieComOrPastor, (req, res) => {
   const { eventId, mediaId } = req.params;
   const idx = galerieEvenements.findIndex((e) => e.id === eventId);
   if (idx === -1) {
@@ -2189,6 +3216,10 @@ app.delete('/api/galerie/:eventId/media/:mediaId', (req, res) => {
         fs.unlinkSync(localPath);
       } catch {}
     }
+    if (galerieMediaArchive[safeName]) {
+      delete galerieMediaArchive[safeName];
+      saveGalerieArchive();
+    }
   }
 
   const firstImage = remaining.find((m) => m.type === 'IMAGE');
@@ -2202,13 +3233,14 @@ app.delete('/api/galerie/:eventId/media/:mediaId', (req, res) => {
   res.json({ success: true, evenement: updated });
 });
 
-app.delete('/api/galerie/:eventId', (req, res) => {
+app.delete('/api/galerie/:eventId', requireGalerieComOrPastor, (req, res) => {
   const { eventId } = req.params;
   const target = galerieEvenements.find((e) => e.id === eventId);
   if (!target) {
     res.status(404).json({ error: 'Boîte événement introuvable.' });
     return;
   }
+  let archiveChanged = false;
   target.media.forEach((m) => {
     if (m.storedFileName) {
       const safeName = path.basename(m.storedFileName);
@@ -2218,24 +3250,36 @@ app.delete('/api/galerie/:eventId', (req, res) => {
           fs.unlinkSync(localPath);
         } catch {}
       }
+      if (galerieMediaArchive[safeName]) {
+        delete galerieMediaArchive[safeName];
+        archiveChanged = true;
+      }
     }
   });
+  if (archiveChanged) saveGalerieArchive();
   galerieEvenements = galerieEvenements.filter((e) => e.id !== eventId);
   saveStore();
   res.json({ success: true });
 });
 
-app.get('/api/galerie/download/:storedFileName', (req, res) => {
+app.get('/api/galerie/download/:storedFileName', requireGalerieComOrPastor, (req, res) => {
   const safeStoredName = path.basename(req.params.storedFileName || '');
-  const targetPath = path.join(GALERIE_UPLOADS_DIR, safeStoredName);
-  if (!safeStoredName || !fs.existsSync(targetPath)) {
+  const baseDir = path.resolve(GALERIE_UPLOADS_DIR);
+  const targetPath = ensureGalerieFileOnDisk(safeStoredName);
+  const resolvedTarget = targetPath ? path.resolve(targetPath) : '';
+  if (
+    !safeStoredName ||
+    !resolvedTarget ||
+    !resolvedTarget.startsWith(baseDir + path.sep) ||
+    !fs.existsSync(resolvedTarget)
+  ) {
     res.status(404).json({ error: 'Fichier introuvable.' });
     return;
   }
   const requestedName = req.query.name
     ? path.basename(String(req.query.name)).replace(/[^\w.\- ()À-ÿ]/g, '_')
     : safeStoredName;
-  res.download(targetPath, requestedName);
+  res.download(resolvedTarget, requestedName);
 });
 
 // Vite middleware configuration & WebSocket Server on same port 3000
@@ -2263,15 +3307,42 @@ async function startServer() {
     ws.on('message', (rawData) => {
       try {
         const packet = JSON.parse(rawData.toString());
-        if (packet.type === 'chat:join' && packet.userId) {
-          boundUserId = String(packet.userId);
+        if (packet.type === 'chat:join') {
+          const requestedUserId = packet.userId ? String(packet.userId).trim() : '';
+          const verifiedUserId = verifyChatSessionToken(
+            typeof packet.token === 'string' ? packet.token : ''
+          );
+          if (!verifiedUserId || !requestedUserId || verifiedUserId !== requestedUserId) {
+            ws.send(
+              JSON.stringify({
+                type: 'chat:error',
+                code: 'UNAUTHORIZED',
+                error: 'Session de messagerie invalide ou expirée.',
+              })
+            );
+            ws.close(4001, 'Unauthorized');
+            return;
+          }
+          if (boundUserId && boundUserId !== verifiedUserId) {
+            ws.send(
+              JSON.stringify({
+                type: 'chat:error',
+                code: 'FORBIDDEN',
+                error: 'Changement identité interdit sur cette connexion.',
+              })
+            );
+            ws.close(4003, 'Forbidden');
+            return;
+          }
+
+          boundUserId = verifiedUserId;
           if (!chatSocketsByUser.has(boundUserId)) {
             chatSocketsByUser.set(boundUserId, new Set());
           }
           chatSocketsByUser.get(boundUserId)!.add(ws);
 
-          const userMessages = memberMessages.filter(
-            (m) => m.senderId === boundUserId || m.recipientId === boundUserId
+          const userMessages = memberMessages.filter((m) =>
+            isConversationParticipant(m, boundUserId!)
           );
           ws.send(
             JSON.stringify({
@@ -2281,40 +3352,112 @@ async function startServer() {
             })
           );
           broadcastPresence();
+        } else if (!boundUserId) {
+          ws.send(
+            JSON.stringify({
+              type: 'chat:error',
+              code: 'UNAUTHORIZED',
+              error: 'Authentification messagerie requise.',
+            })
+          );
+          return;
         } else if (packet.type === 'chat:send' && packet.payload) {
           const payload = packet.payload;
-          if (!payload.senderId || !payload.recipientId || !String(payload.content || '').trim()) {
+          const requestedSenderId = payload.senderId ? String(payload.senderId).trim() : boundUserId;
+          if (requestedSenderId !== boundUserId) {
             return;
           }
-          const { message, created } = upsertMemberChatMessage(payload);
+          const recipientId = payload.recipientId ? String(payload.recipientId).trim() : '';
+          const hasText = Boolean(String(payload.content || '').trim());
+          const hasImage = Boolean(typeof payload.imageUrl === 'string' && payload.imageUrl.trim());
+          if (!recipientId || (!hasText && !hasImage)) {
+            return;
+          }
+          const { message, created, forbidden } = upsertMemberChatMessage({
+            ...payload,
+            senderId: boundUserId,
+            recipientId,
+          });
+          if (forbidden || !message) {
+            return;
+          }
           if (created) {
             const event = { type: 'chat:message', message };
             sendToUserSockets(message.senderId, event);
             if (message.recipientId !== message.senderId) {
               sendToUserSockets(message.recipientId, event);
+              sendWebPushToUser(message.recipientId, {
+                title: `💬 ${message.senderName}`,
+                body: message.content || '📷 Vous a envoyé une photo',
+                url: '/#chat',
+                tag: `vases-chat-${message.conversationId}`,
+                icon: message.senderPhoto || '/pwa-192x192.png',
+                senderId: message.senderId,
+              }).catch(() => {});
             }
           }
-        } else if (packet.type === 'chat:read' && packet.userId && packet.peerId) {
-          const convId = buildConversationId(String(packet.userId), String(packet.peerId));
+        } else if (packet.type === 'chat:typing' && packet.recipientId) {
+          const requestedSenderId = packet.senderId ? String(packet.senderId).trim() : boundUserId;
+          if (requestedSenderId !== boundUserId) {
+            return;
+          }
+          sendToUserSockets(String(packet.recipientId).trim(), {
+            type: 'chat:typing',
+            senderId: boundUserId,
+            isTyping: Boolean(packet.isTyping),
+            at: Date.now(),
+          });
+        } else if (packet.type === 'chat:react' && packet.messageId && packet.emoji) {
+          const requestedUserId = packet.userId ? String(packet.userId).trim() : boundUserId;
+          if (requestedUserId !== boundUserId) {
+            return;
+          }
+          const { message: updated } = toggleMessageReaction(
+            String(packet.messageId),
+            boundUserId,
+            String(packet.userName || 'Membre'),
+            String(packet.emoji)
+          );
+          if (updated) {
+            const event = { type: 'chat:reaction', message: updated };
+            sendToUserSockets(updated.senderId, event);
+            if (updated.recipientId !== updated.senderId) {
+              sendToUserSockets(updated.recipientId, event);
+            }
+          }
+        } else if (packet.type === 'chat:read' && packet.peerId) {
+          const requestedUserId = packet.userId ? String(packet.userId).trim() : boundUserId;
+          if (requestedUserId !== boundUserId) {
+            return;
+          }
+          const cleanPeerId = String(packet.peerId).trim();
+          const convId = buildConversationId(boundUserId, cleanPeerId);
           const now = new Date().toISOString();
           let changed = false;
           memberMessages = memberMessages.map((m) => {
-            if (m.conversationId === convId && m.recipientId === packet.userId && !m.readAt) {
+            if (
+              m.conversationId === convId &&
+              m.senderId === cleanPeerId &&
+              m.recipientId === boundUserId &&
+              !m.readAt
+            ) {
               changed = true;
               return { ...m, readAt: now };
             }
             return m;
           });
           if (changed) {
-            saveStore();
+            scheduleSaveStore();
             const readEvent = {
               type: 'chat:read',
               conversationId: convId,
-              readerId: packet.userId,
+              readerId: boundUserId,
               readAt: now,
             };
-            sendToUserSockets(String(packet.userId), readEvent);
-            sendToUserSockets(String(packet.peerId), readEvent);
+            sendToUserSockets(boundUserId, readEvent);
+            if (cleanPeerId !== boundUserId) {
+              sendToUserSockets(cleanPeerId, readEvent);
+            }
           }
         }
       } catch (err) {

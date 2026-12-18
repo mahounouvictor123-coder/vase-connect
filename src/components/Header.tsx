@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Logo } from './Logo';
-import { Bell, Sparkles, Shield, LogIn, ChevronDown, ArrowLeft, Crown, Users, BookOpen, Share2, Heart, Smartphone, MessageSquare, Images, Lock } from 'lucide-react';
+import { Bell, BellRing, Sparkles, Shield, LogIn, ChevronDown, ArrowLeft, Crown, Users, BookOpen, Share2, Heart, Smartphone, MessageSquare, Images, Lock, CheckCircle2 } from 'lucide-react';
 import { UserProfile, AppNotification, PastorDelegation } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useWebPushStatus } from '../utils/webPushClient';
 
 interface HeaderProps {
   activeTab: string;
@@ -38,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const { isInstallable, isInstalled, install } = usePWAInstall();
+  const webPush = useWebPushStatus(currentUser);
 
   const handleInstallButtonClick = async () => {
     if (isInstallable) {
@@ -236,6 +238,55 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="text-[10px] text-slate-400">{notifications.length} récentes</span>
                   </div>
                 </div>
+                {/* Barre d'activation Web Push PWA */}
+                {currentUser && webPush.supported && (
+                  <div className="mb-2.5 p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-black text-[#0A3D36] flex items-center gap-1">
+                        {webPush.isSubscribed ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Alertes téléphone actives</span>
+                          </>
+                        ) : (
+                          <>
+                            <BellRing className="w-3.5 h-3.5 text-[#C59A27] shrink-0" />
+                            <span>Alertes Push téléphone</span>
+                          </>
+                        )}
+                      </p>
+                      <p className="text-[10px] text-slate-600 truncate">
+                        {webPush.error
+                          ? webPush.error
+                          : webPush.testSent
+                          ? 'Notification de test envoyée !'
+                          : webPush.isSubscribed
+                          ? 'Messages du Pasteur et membres en direct'
+                          : 'Recevez les alertes même app fermée'}
+                      </p>
+                    </div>
+                    {webPush.isSubscribed ? (
+                      <button
+                        type="button"
+                        disabled={webPush.isBusy}
+                        onClick={() => webPush.sendTestPush()}
+                        className="px-2.5 py-1 rounded-lg bg-[#0A3D36] hover:bg-[#135E54] text-white text-[10px] font-black shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {webPush.isBusy ? '...' : 'Tester'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={webPush.isBusy}
+                        onClick={() => webPush.enablePush()}
+                        className="px-2.5 py-1 rounded-lg bg-[#C59A27] hover:bg-[#E5B22F] text-slate-950 text-[10px] font-black shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {webPush.isBusy ? '...' : 'Activer'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-2 max-h-64 overflow-y-auto">
                   {notifications.map(notif => (
                     <div
