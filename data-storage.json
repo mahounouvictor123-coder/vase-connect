@@ -1,6 +1,40 @@
 {
   "members": [
     {
+      "id": "usr-pasteur-principal",
+      "phone": "+229 97 00 00 00",
+      "email": "pasteur@vasesdhonneur.ci",
+      "phonePublic": false,
+      "addressPublic": false,
+      "proInfoPublic": true,
+      "firstName": "Samuel",
+      "lastName": "YOMO",
+      "photoUrl": "https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80",
+      "profession": "Pasteur Principal • Samuel YOMO",
+      "bio": "Pasteur Samuel YOMO, Conducteur spirituel et Berger Principal de l'Assemblée Vases d'Honneur Cotonou.",
+      "city": "Cotonou",
+      "country": "Bénin",
+      "skills": [
+        "Leadership Spirituel",
+        "Prédication",
+        "Vision Prophétique",
+        "Direction"
+      ],
+      "activities": [
+        "Cultes Dominicaux",
+        "Conseil Pastoral",
+        "Gouvernance de l'Église"
+      ],
+      "departmentId": "pastoral",
+      "departmentName": "Chaire Pastorale",
+      "availableForOpportunities": false,
+      "availableForMissions": true,
+      "status": "DISPONIBLE",
+      "role": "PASTEUR",
+      "completionScore": 100,
+      "createdAt": "2024-01-01T00:00:00Z"
+    },
+    {
       "id": "usr-1",
       "phone": "+229 97 12 34 56",
       "phonePublic": true,
@@ -4927,5 +4961,6 @@
   "whatsappOutbox": [],
   "galerieEvenements": [],
   "comptabiliteTransactions": [],
-  "updatedAt": "2026-12-18T00:06:45.498Z"
+  "pastorBroadcasts": [],
+  "updatedAt": "2026-12-18T00:28:12.705Z"
 }

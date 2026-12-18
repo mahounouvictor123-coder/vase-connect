@@ -50,22 +50,77 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
     return 'unsupported';
   });
 
+  const effectiveMembers = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    members.forEach((m) => map.set(m.id, m));
+
+    if (currentUser) {
+      messages.forEach((msg) => {
+        const peerId =
+          msg.senderId === currentUser.id
+            ? msg.recipientId
+            : msg.recipientId === currentUser.id
+            ? msg.senderId
+            : null;
+        if (!peerId || peerId === currentUser.id || map.has(peerId)) return;
+
+        const isSenderPeer = msg.senderId === peerId;
+        const rawName = (isSenderPeer ? msg.senderName : msg.recipientName) || 'Membre Vases Connect';
+        const parts = rawName.trim().split(/\s+/);
+        const firstName = parts[0] || rawName;
+        const lastName = parts.slice(1).join(' ');
+        const isPastor = peerId === 'usr-pasteur-principal' || rawName.toLowerCase().includes('pasteur');
+
+        map.set(peerId, {
+          id: peerId,
+          phone: (isSenderPeer ? msg.senderPhone : msg.recipientPhone) || '',
+          phonePublic: true,
+          addressPublic: false,
+          proInfoPublic: true,
+          firstName,
+          lastName,
+          photoUrl:
+            (isSenderPeer ? msg.senderPhoto : msg.recipientPhoto) ||
+            'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
+          profession: isPastor ? 'Pasteur Principal • Samuel YOMO' : 'Membre Vases Connect',
+          bio: isPastor
+            ? 'Chaire Pastorale • Vases d’Honneur'
+            : 'Membre de la communauté Vases d’Honneur.',
+          city: 'Cotonou',
+          country: 'Bénin',
+          skills: [],
+          activities: [],
+          departmentId: isPastor ? 'pastoral' : 'general',
+          departmentName: isPastor ? 'Chaire Pastorale' : 'Vases Connect',
+          availableForOpportunities: false,
+          availableForMissions: true,
+          status: 'DISPONIBLE',
+          role: isPastor ? 'PASTEUR' : 'MEMBRE',
+          completionScore: 100,
+          createdAt: msg.createdAt,
+        });
+      });
+    }
+
+    return Array.from(map.values());
+  }, [members, messages, currentUser]);
+
   useEffect(() => {
     if (initialSelectedPeerId) {
-      const target = members.find((m) => m.id === initialSelectedPeerId);
+      const target = effectiveMembers.find((m) => m.id === initialSelectedPeerId);
       if (target) {
         setSelectedPeer(target);
       }
     }
-  }, [initialSelectedPeerId, members]);
+  }, [initialSelectedPeerId, effectiveMembers]);
 
   const departments = useMemo(() => {
-    const set = new Set(members.map((m) => m.departmentName).filter(Boolean));
+    const set = new Set(effectiveMembers.map((m) => m.departmentName).filter(Boolean));
     return Array.from(set).sort();
-  }, [members]);
+  }, [effectiveMembers]);
 
   const membersWithChatSummary = useMemo(() => {
-    const list = members.filter((m) => !currentUser || m.id !== currentUser.id);
+    const list = effectiveMembers.filter((m) => !currentUser || m.id !== currentUser.id);
     const q = searchTerm.trim().toLowerCase();
 
     return list
@@ -111,12 +166,14 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
         const timeA = a.lastMsg ? new Date(a.lastMsg.createdAt).getTime() : 0;
         const timeB = b.lastMsg ? new Date(b.lastMsg.createdAt).getTime() : 0;
         if (timeB !== timeA) return timeB - timeA;
+        if (a.member.role === 'PASTEUR' && b.member.role !== 'PASTEUR') return -1;
+        if (b.member.role === 'PASTEUR' && a.member.role !== 'PASTEUR') return 1;
         if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
         return `${a.member.firstName} ${a.member.lastName}`.localeCompare(
           `${b.member.firstName} ${b.member.lastName}`
         );
       });
-  }, [members, currentUser, messages, onlineUserIds, searchTerm, selectedDepartment, filterMode]);
+  }, [effectiveMembers, currentUser, messages, onlineUserIds, searchTerm, selectedDepartment, filterMode]);
 
   const handleRequestBrowserNotifications = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -147,7 +204,7 @@ export const MessagesHubView: React.FC<MessagesHubViewProps> = ({
               <span>{wsConnected ? 'Messagerie en direct' : 'Synchro auto'}</span>
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-100 text-[10px] font-bold">
-              {members.length} membres disponibles
+              {effectiveMembers.length} membres disponibles
             </span>
           </div>
 

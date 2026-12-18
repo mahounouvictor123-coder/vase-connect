@@ -65,6 +65,7 @@ import {
   INITIAL_RAPPORTS_SOUMIS,
   INITIAL_RAPPORTS_SPECIAUX,
   INITIAL_CULTE_PRESENCES,
+  PASTOR_USER_PROFILE,
 } from './data/pastorData';
 import { CultePresenceConfirmationView } from './components/CultePresenceConfirmationView';
 import {
@@ -104,7 +105,14 @@ import {
   GalerieEvenement,
   GalerieMediaItem,
   ComptabiliteTransaction,
+  PastorBroadcastRecord,
+  PastorBroadcastTargetScope,
 } from './types';
+
+function ensurePastorInMembers(list: UserProfile[]): UserProfile[] {
+  if (list.some((m) => m.id === PASTOR_USER_PROFILE.id)) return list;
+  return [PASTOR_USER_PROFILE, ...list];
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('accueil');
@@ -123,10 +131,10 @@ export default function App() {
       const saved = localStorage.getItem('vases_members_directory');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return ensurePastorInMembers(parsed);
       }
     } catch {}
-    return MOCK_MEMBERS;
+    return ensurePastorInMembers(MOCK_MEMBERS);
   });
   const [products, setProducts] = useState<ProductItem[]>(MOCK_PRODUCTS);
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>(MOCK_OPPORTUNITIES);
@@ -206,6 +214,16 @@ export default function App() {
   const [comptabiliteTransactions, setComptabiliteTransactions] = useState<ComptabiliteTransaction[]>(() => {
     try {
       const saved = localStorage.getItem('vases_pastor_comptabilite');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [pastorBroadcasts, setPastorBroadcasts] = useState<PastorBroadcastRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('vases_pastor_broadcasts');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
@@ -298,11 +316,14 @@ export default function App() {
       if (!currentUser || incomingMsg.recipientId !== currentUser.id) return;
 
       const notifId = `notif-chat-${incomingMsg.id}`;
+      const isPastoralBroadcast = Boolean(incomingMsg.broadcastId);
       setNotifications((prev) => {
         if (prev.some((n) => n.id === notifId)) return prev;
         const newNotif: AppNotification = {
           id: notifId,
-          title: `Nouveau message de ${incomingMsg.senderName}`,
+          title: isPastoralBroadcast
+            ? `Message du ${incomingMsg.senderName}${incomingMsg.broadcastTitle ? ` • ${incomingMsg.broadcastTitle}` : ''}`
+            : `Nouveau message de ${incomingMsg.senderName}`,
           message: incomingMsg.content,
           type: 'MESSAGE',
           timestamp: 'À l’instant',
@@ -516,9 +537,10 @@ export default function App() {
         } catch {}
       }
       if (data.members && Array.isArray(data.members) && data.members.length > 0) {
-        setMembers(data.members);
+        const mergedMembers = ensurePastorInMembers(data.members);
+        setMembers(mergedMembers);
         try {
-          localStorage.setItem('vases_members_directory', JSON.stringify(data.members));
+          localStorage.setItem('vases_members_directory', JSON.stringify(mergedMembers));
         } catch {}
       }
       if (data.gateMembers && Array.isArray(data.gateMembers)) {
@@ -1025,6 +1047,12 @@ export default function App() {
             setComptabiliteTransactions(data.comptabiliteTransactions);
             try {
               localStorage.setItem('vases_pastor_comptabilite', JSON.stringify(data.comptabiliteTransactions));
+            } catch {}
+          }
+          if (Array.isArray(data.pastorBroadcasts)) {
+            setPastorBroadcasts(data.pastorBroadcasts);
+            try {
+              localStorage.setItem('vases_pastor_broadcasts', JSON.stringify(data.pastorBroadcasts));
             } catch {}
           }
         }
@@ -1804,6 +1832,69 @@ export default function App() {
     } catch {}
   };
 
+  const handleSendPastorBroadcast = async (payload: {
+    title?: string;
+    content: string;
+    targetScope: PastorBroadcastTargetScope;
+    targetFilterValue?: string;
+    pushWhatsApp: boolean;
+  }): Promise<PastorBroadcastRecord> => {
+    const res = await fetch('/api/pastor/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        senderId: currentUser?.id || PASTOR_USER_PROFILE.id,
+        senderName:
+          currentUser && currentUser.role === 'PASTEUR'
+            ? `Pasteur ${currentUser.firstName} ${currentUser.lastName}`
+            : `Pasteur ${PASTOR_USER_PROFILE.firstName} ${PASTOR_USER_PROFILE.lastName}`,
+        senderPhoto: currentUser?.photoUrl || PASTOR_USER_PROFILE.photoUrl,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.broadcast) {
+      throw new Error(data?.error || 'Erreur lors de la diffusion pastorale.');
+    }
+    const createdBroadcast: PastorBroadcastRecord = data.broadcast;
+    setPastorBroadcasts((prev) => {
+      const next = [createdBroadcast, ...prev.filter((b) => b.id !== createdBroadcast.id)];
+      try {
+        localStorage.setItem('vases_pastor_broadcasts', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    if (currentUser?.id) {
+      memberChatClient.syncFromServer(currentUser.id).catch(() => {});
+    }
+    return createdBroadcast;
+  };
+
+  const handleRetryBroadcastWhatsApp = async (
+    broadcastId: string
+  ): Promise<PastorBroadcastRecord> => {
+    const res = await fetch(
+      `/api/pastor/broadcasts/${encodeURIComponent(broadcastId)}/push-whatsapp`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+    const data = await res.json();
+    if (!res.ok || !data?.broadcast) {
+      throw new Error(data?.error || 'Erreur lors du renvoi WhatsApp.');
+    }
+    const updated: PastorBroadcastRecord = data.broadcast;
+    setPastorBroadcasts((prev) => {
+      const next = prev.map((b) => (b.id === updated.id ? updated : b));
+      try {
+        localStorage.setItem('vases_pastor_broadcasts', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    return updated;
+  };
+
   return (
     <div className="min-h-screen bg-[#F4F7F6] text-slate-900 flex flex-col antialiased selection:bg-[#C59A27] selection:text-white">
       {/* Top Header */}
@@ -1963,6 +2054,7 @@ export default function App() {
                   departments={departments}
                   familleInscriptions={familleInscriptions}
                   comptabiliteTransactions={comptabiliteTransactions}
+                  pastorBroadcasts={pastorBroadcasts}
                   initialRapportFormId={targetRapportFormId}
                   initialPastorTab={activeDelegation?.portionsPastoralesAutorisees?.[0] || 'inbox'}
                   onOpenInvite={() => setIsInviteModalOpen(true)}
@@ -1979,6 +2071,8 @@ export default function App() {
                   onDeletePresence={handleDeleteCultePresence}
                   onSaveComptabiliteTransaction={handleSaveComptabiliteTransaction}
                   onDeleteComptabiliteTransaction={handleDeleteComptabiliteTransaction}
+                  onSendPastorBroadcast={handleSendPastorBroadcast}
+                  onRetryBroadcastWhatsApp={handleRetryBroadcastWhatsApp}
                   onOpenPublicLink={(date, culte) => {
                     setPresenceParamDate(date);
                     setPresenceParamCulte(culte);
@@ -2259,7 +2353,7 @@ export default function App() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-[#C59A27] flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                  Nouveau message reçu
+                  {incomingChatToast.broadcastId ? 'Message du Pasteur' : 'Nouveau message reçu'}
                 </span>
                 <button
                   type="button"

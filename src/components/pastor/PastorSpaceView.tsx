@@ -31,6 +31,7 @@ import {
   KeyRound,
   Lock,
   Wallet,
+  Megaphone,
 } from 'lucide-react';
 import {
   CulteResume,
@@ -45,6 +46,8 @@ import {
   TribeInfo,
   TribeMember,
   ComptabiliteTransaction,
+  PastorBroadcastRecord,
+  PastorBroadcastTargetScope,
 } from '../../types';
 import { CulteResumeModal } from './CulteResumeModal';
 import { CreateReportTemplateModal } from './CreateReportTemplateModal';
@@ -56,6 +59,7 @@ import { PastorMembersDirectory } from './PastorMembersDirectory';
 import { PastorLeadershipManager } from './PastorLeadershipManager';
 import { PastorCloisonnementManager } from './PastorCloisonnementManager';
 import { PastorComptabiliteManager } from './PastorComptabiliteManager';
+import { PastorBroadcastManager } from './PastorBroadcastManager';
 import { PastorDelegation } from '../../types';
 import { buildUnifiedChurchDirectory } from '../../utils/presenceUtils';
 
@@ -72,8 +76,9 @@ interface PastorSpaceViewProps {
   departments?: DepartmentItem[];
   familleInscriptions?: FamilleHonneurInscription[];
   comptabiliteTransactions?: ComptabiliteTransaction[];
+  pastorBroadcasts?: PastorBroadcastRecord[];
   initialRapportFormId?: string;
-  initialPastorTab?: 'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite';
+  initialPastorTab?: 'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite' | 'diffusion';
   activeDelegation?: PastorDelegation | null;
   onAddCulte: (culte: CulteResume) => void;
   onAddTemplate: (template: RapportTemplate) => void;
@@ -84,6 +89,14 @@ interface PastorSpaceViewProps {
   onDeletePresence?: (id: string) => Promise<void> | void;
   onSaveComptabiliteTransaction?: (tx: ComptabiliteTransaction, isEdit?: boolean) => Promise<void> | void;
   onDeleteComptabiliteTransaction?: (id: string) => Promise<void> | void;
+  onSendPastorBroadcast?: (payload: {
+    title?: string;
+    content: string;
+    targetScope: PastorBroadcastTargetScope;
+    targetFilterValue?: string;
+    pushWhatsApp: boolean;
+  }) => Promise<PastorBroadcastRecord>;
+  onRetryBroadcastWhatsApp?: (broadcastId: string) => Promise<PastorBroadcastRecord>;
   onOpenPublicLink?: (date: string, culte: CulteServiceType) => void;
   onOpenInvite?: () => void;
   onTestDelegation?: (delegation: PastorDelegation) => void;
@@ -102,6 +115,7 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
   departments = [],
   familleInscriptions = [],
   comptabiliteTransactions = [],
+  pastorBroadcasts = [],
   initialRapportFormId,
   initialPastorTab = 'inbox',
   activeDelegation,
@@ -114,6 +128,8 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
   onDeletePresence,
   onSaveComptabiliteTransaction,
   onDeleteComptabiliteTransaction,
+  onSendPastorBroadcast,
+  onRetryBroadcastWhatsApp,
   onOpenPublicLink,
   onOpenInvite,
   onTestDelegation,
@@ -124,6 +140,7 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
       ? activeDelegation.portionsPastoralesAutorisees
       : [
           'inbox',
+          'diffusion',
           'cultes',
           'templates',
           'speciaux',
@@ -136,7 +153,7 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
 
   // Navigation tabs in pastor space
   const [activePastorTab, setActivePastorTab] = useState<
-    'inbox' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite'
+    'inbox' | 'diffusion' | 'cultes' | 'templates' | 'speciaux' | 'presences' | 'membres' | 'responsables' | 'cloisonnement' | 'comptabilite'
   >(() => {
     if (activeDelegation && activeDelegation.portionsPastoralesAutorisees && activeDelegation.portionsPastoralesAutorisees.length > 0) {
       if (initialPastorTab && (activeDelegation.portionsPastoralesAutorisees as string[]).includes(initialPastorTab)) {
@@ -321,6 +338,16 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
 
           {/* Boutons d'Action Rapide Demandés */}
           <div className="flex flex-wrap sm:flex-col gap-2.5 shrink-0">
+            {authorizedPastorPortions.includes('diffusion') && (
+              <button
+                onClick={() => setActivePastorTab('diffusion')}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#C59A27] to-[#E5B22F] hover:from-[#b0871e] hover:to-[#cda028] text-slate-950 text-xs font-black flex items-center gap-2 shadow-md transition-all cursor-pointer"
+              >
+                <Megaphone className="w-4 h-4 text-slate-950" />
+                <span>Diffuser à tous (Boîte & WhatsApp)</span>
+              </button>
+            )}
+
             {authorizedPastorPortions.includes('comptabilite') && (
               <button
                 onClick={() => setActivePastorTab('comptabilite')}
@@ -417,8 +444,27 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
               <Inbox className="w-4 h-4" />
               <span>Boîte de Réception des Rapports</span>
               {newReportsCount > 0 && (
-                <span className="w-5 h-5 rounded-full bg-[#A31D24] text-white text-[10px] font-black flex items-center justify-center animate-pulse">
+                <span className="w-5 h-5 rounded-full bg-[#A31D24] text-white text-[10px] font-black flex items-center justify-center">
                   {newReportsCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {authorizedPastorPortions.includes('diffusion') && (
+            <button
+              onClick={() => setActivePastorTab('diffusion')}
+              className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer ${
+                activePastorTab === 'diffusion'
+                  ? 'bg-white text-[#0A3D36] shadow-sm'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              <Megaphone className="w-4 h-4 text-[#E5B22F]" />
+              <span>Diffusion Générale & WhatsApp</span>
+              {pastorBroadcasts.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#C59A27] text-slate-950 text-[10px] font-black tabular-nums">
+                  {pastorBroadcasts.length}
                 </span>
               )}
             </button>
@@ -1247,6 +1293,26 @@ export const PastorSpaceView: React.FC<PastorSpaceViewProps> = ({
           currentUser={currentUser}
           onSaveTransaction={onSaveComptabiliteTransaction || (() => {})}
           onDeleteTransaction={onDeleteComptabiliteTransaction || (() => {})}
+        />
+      )}
+
+      {/* ONGLET DIFFUSION GÉNÉRALE & WHATSAPP */}
+      {authorizedPastorPortions.includes('diffusion') && activePastorTab === 'diffusion' && (
+        <PastorBroadcastManager
+          currentUser={currentUser}
+          broadcasts={pastorBroadcasts}
+          allMembers={allMembers}
+          tribeMembers={tribeMembers}
+          tribes={tribes}
+          departments={departments}
+          familleInscriptions={familleInscriptions}
+          onSendBroadcast={
+            onSendPastorBroadcast ||
+            (async () => {
+              throw new Error('Service de diffusion non initialisé.');
+            })
+          }
+          onRetryBroadcastWhatsApp={onRetryBroadcastWhatsApp}
         />
       )}
 

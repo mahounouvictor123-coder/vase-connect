@@ -299,9 +299,16 @@ export const MemberChatPanel: React.FC<MemberChatPanelProps> = ({
                     className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs ${
                       isMine
                         ? 'bg-[#0A3D36] text-white rounded-br-sm'
+                        : msg.broadcastId
+                        ? 'bg-amber-50 text-slate-900 border border-[#C59A27]/60 rounded-bl-sm'
                         : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm'
                     }`}
                   >
+                    {msg.broadcastId && !isMine && (
+                      <p className="text-[10px] font-black uppercase tracking-wider text-[#0A3D36] mb-1">
+                        Message du Pasteur Samuel YOMO
+                      </p>
+                    )}
                     <p className="leading-relaxed whitespace-pre-wrap break-words">
                       {msg.content}
                     </p>

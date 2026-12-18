@@ -704,6 +704,7 @@ export interface PastorDelegation {
     | 'responsables'
     | 'cloisonnement'
     | 'comptabilite'
+    | 'diffusion'
   )[];
   entiteAssociee?: string;
   actif: boolean;
@@ -730,6 +731,43 @@ export interface MemberChatMessage {
   pushedToWhatsAppAt?: string;
   whatsAppDeliveryMode?: 'API_DIRECT' | 'QUEUED_OUTBOX';
   whatsAppTargetPhone?: string;
+  broadcastId?: string;
+  broadcastTitle?: string;
+}
+
+export type PastorBroadcastTargetScope = 'TOUS' | 'AVEC_WHATSAPP' | 'TRIBU' | 'DEPARTEMENT';
+
+export interface PastorBroadcastRecipientStatus {
+  memberId: string;
+  memberName: string;
+  phone?: string;
+  whatsAppTargetPhone?: string;
+  inboxDelivered: boolean;
+  messageId: string;
+  whatsappStatus: 'DIRECT' | 'QUEUED' | 'SKIPPED_NO_PHONE' | 'NOT_REQUESTED';
+  gatewayProvider?: 'whatsapp_cloud' | 'webhook' | 'server_outbox';
+  error?: string;
+}
+
+export interface PastorBroadcastRecord {
+  id: string;
+  title?: string;
+  content: string;
+  senderId: string;
+  senderName: string;
+  senderPhoto?: string;
+  targetScope: PastorBroadcastTargetScope;
+  targetFilterValue?: string;
+  targetLabel: string;
+  pushWhatsApp: boolean;
+  totalTargeted: number;
+  inboxDeliveredCount: number;
+  whatsappDirectCount: number;
+  whatsappQueuedCount: number;
+  missingPhoneCount: number;
+  gatewayConfigured: boolean;
+  recipients: PastorBroadcastRecipientStatus[];
+  createdAt: string;
 }
 
 export interface GalerieMediaItem {

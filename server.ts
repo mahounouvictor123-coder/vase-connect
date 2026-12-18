@@ -9,9 +9,9 @@ import { INITIAL_MEMBERS, INITIAL_PRODUCTS, INITIAL_OPPORTUNITIES, INITIAL_DEPAR
 import { INFLUENCE_GATES, INITIAL_GATE_MEMBERS } from './src/data/influenceGatesData';
 import { INITIAL_TRIBES, INITIAL_TRIBE_MEMBERS } from './src/data/tribesData';
 import { INITIAL_FAMILLES_HONNEUR, INITIAL_FAMILLE_INSCRIPTIONS } from './src/data/famillesHonneurData';
-import { INITIAL_CULTES_RESUMES, INITIAL_RAPPORT_TEMPLATES, INITIAL_RAPPORTS_SOUMIS, INITIAL_RAPPORTS_SPECIAUX, INITIAL_CULTE_PRESENCES } from './src/data/pastorData';
+import { INITIAL_CULTES_RESUMES, INITIAL_RAPPORT_TEMPLATES, INITIAL_RAPPORTS_SOUMIS, INITIAL_RAPPORTS_SPECIAUX, INITIAL_CULTE_PRESENCES, PASTOR_USER_PROFILE } from './src/data/pastorData';
 import { INITIAL_COEUR_CAMPAGNES, INITIAL_COEUR_DEMANDES } from './src/data/coeurHonneurData';
-import { UserProfile, ProductItem, OpportunityItem, AISearchResult, GateMemberProfile, TribeMember, TribeInfo, FamilleHonneur, FamilleHonneurInscription, CulteResume, RapportTemplate, RapportSoumis, RapportSpecial, CultePresenceRecord, DepartmentItem, DepartmentMember, CoeurCampagneAide, CoeurDemandeAide, MemberChatMessage, GalerieEvenement, GalerieMediaItem, ComptabiliteTransaction } from './src/types';
+import { UserProfile, ProductItem, OpportunityItem, AISearchResult, GateMemberProfile, TribeMember, TribeInfo, FamilleHonneur, FamilleHonneurInscription, CulteResume, RapportTemplate, RapportSoumis, RapportSpecial, CultePresenceRecord, DepartmentItem, DepartmentMember, CoeurCampagneAide, CoeurDemandeAide, MemberChatMessage, GalerieEvenement, GalerieMediaItem, ComptabiliteTransaction, PastorBroadcastRecord, PastorBroadcastRecipientStatus, PastorBroadcastTargetScope } from './src/types';
 
 dotenv.config();
 
@@ -57,6 +57,7 @@ let whatsappOutbox: Array<{
 }> = [];
 let galerieEvenements: GalerieEvenement[] = [];
 let comptabiliteTransactions: ComptabiliteTransaction[] = [];
+let pastorBroadcasts: PastorBroadcastRecord[] = [];
 
 // File-backed persistence to keep live data across server restarts
 const DB_FILE = path.join(process.cwd(), 'data-storage.json');
@@ -86,9 +87,17 @@ function loadStore() {
       if (Array.isArray(data.whatsappOutbox)) whatsappOutbox = data.whatsappOutbox;
       if (Array.isArray(data.galerieEvenements)) galerieEvenements = data.galerieEvenements;
       if (Array.isArray(data.comptabiliteTransactions)) comptabiliteTransactions = data.comptabiliteTransactions;
+      if (Array.isArray(data.pastorBroadcasts)) pastorBroadcasts = data.pastorBroadcasts;
     }
   } catch (err) {
     console.error('Erreur chargement data-storage.json:', err);
+  }
+}
+
+function ensurePastorMemberExists() {
+  const idx = members.findIndex((m) => m.id === PASTOR_USER_PROFILE.id);
+  if (idx === -1) {
+    members.unshift({ ...PASTOR_USER_PROFILE });
   }
 }
 
@@ -115,6 +124,7 @@ function saveStore() {
       whatsappOutbox,
       galerieEvenements,
       comptabiliteTransactions,
+      pastorBroadcasts,
       updatedAt: new Date().toISOString(),
     };
     fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
@@ -124,6 +134,7 @@ function saveStore() {
 }
 
 loadStore();
+ensurePastorMemberExists();
 
 // Lazy initialize Gemini AI client
 let aiClient: GoogleGenAI | null = null;
@@ -432,6 +443,7 @@ app.get('/api/pastor/data', (req, res) => {
     rapportsSpeciaux: rapportsSpeciaux,
     cultesPresences: cultesPresences,
     comptabiliteTransactions,
+    pastorBroadcasts,
   });
 });
 
@@ -1290,6 +1302,8 @@ function upsertMemberChatMessage(raw: Partial<MemberChatMessage>): { message: Me
     pushedToWhatsAppAt: raw.pushedToWhatsAppAt,
     whatsAppDeliveryMode: raw.whatsAppDeliveryMode,
     whatsAppTargetPhone: raw.whatsAppTargetPhone,
+    broadcastId: raw.broadcastId,
+    broadcastTitle: raw.broadcastTitle,
   };
 
   memberMessages.push(msg);
@@ -1375,6 +1389,146 @@ app.post('/api/chat/read', (req, res) => {
   res.json({ success: true, updatedCount, readAt: now });
 });
 
+function isWhatsAppGatewayConfigured(): boolean {
+  return Boolean(
+    (process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) ||
+      process.env.WHATSAPP_WEBHOOK_URL
+  );
+}
+
+async function deliverWhatsAppMessage(params: {
+  cleanDigits: string;
+  senderName: string;
+  recipientName: string;
+  content: string;
+  messageId?: string;
+  isPastorBroadcast?: boolean;
+  broadcastTitle?: string;
+}): Promise<{
+  deliveredDirectly: boolean;
+  provider: 'whatsapp_cloud' | 'webhook' | 'server_outbox';
+  gatewayError?: string;
+  formattedPhone: string;
+  formattedText: string;
+  deliveryMode: 'API_DIRECT' | 'QUEUED_OUTBOX';
+  gatewayConfigured: boolean;
+  sentAt: string;
+}> {
+  const {
+    cleanDigits,
+    senderName,
+    recipientName,
+    content,
+    messageId,
+    isPastorBroadcast,
+    broadcastTitle,
+  } = params;
+
+  const formattedWhatsappText = isPastorBroadcast
+    ? `🕊️ *VASES D'HONNEUR — MESSAGE DU PASTEUR SAMUEL YOMO*` +
+      (broadcastTitle ? `\n📌 *${broadcastTitle}*` : '') +
+      `\n\nBonjour *${recipientName}*,\n\n${content}\n\n_Reçu automatiquement dans votre boîte Vases Connect & sur WhatsApp._`
+    : `🕊️ *Vases Connect — Message fraternel*\n` +
+      `De : *${senderName}*\n\n` +
+      `« ${content} »\n\n` +
+      `_Envoyé directement depuis votre messagerie Vases Connect._`;
+
+  let deliveredDirectly = false;
+  let provider: 'whatsapp_cloud' | 'webhook' | 'server_outbox' = 'server_outbox';
+  let gatewayError: string | undefined;
+
+  const cloudToken = process.env.WHATSAPP_CLOUD_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL;
+  const webhookSecret = process.env.WHATSAPP_WEBHOOK_SECRET;
+
+  // 1. Envoi direct via Meta WhatsApp Cloud API (serveur -> WhatsApp sans quitter la plateforme)
+  if (cloudToken && phoneNumberId) {
+    try {
+      const waResp = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cloudToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: cleanDigits,
+          type: 'text',
+          text: { body: formattedWhatsappText },
+        }),
+      });
+      if (waResp.ok) {
+        deliveredDirectly = true;
+        provider = 'whatsapp_cloud';
+      } else {
+        const errText = await waResp.text();
+        gatewayError = `WhatsApp Cloud API (${waResp.status}): ${errText.slice(0, 140)}`;
+      }
+    } catch (err) {
+      gatewayError = err instanceof Error ? err.message : 'Erreur réseau WhatsApp Cloud API';
+    }
+  } else if (webhookUrl) {
+    // 2. Envoi direct via Passerelle Webhook configurée (Evolution API / Twilio / n8n / Make)
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (webhookSecret) {
+        headers.Authorization = `Bearer ${webhookSecret}`;
+      }
+      const whResp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          to: cleanDigits,
+          phoneFormatted: `+${cleanDigits}`,
+          recipientName,
+          senderName,
+          message: content,
+          formattedText: formattedWhatsappText,
+          messageId: messageId || '',
+          isPastorBroadcast: Boolean(isPastorBroadcast),
+          broadcastTitle,
+          source: 'Vases Connect',
+        }),
+      });
+      if (whResp.ok) {
+        deliveredDirectly = true;
+        provider = 'webhook';
+      } else {
+        gatewayError = `Passerelle Webhook (${whResp.status})`;
+      }
+    } catch (err) {
+      gatewayError = err instanceof Error ? err.message : 'Erreur passerelle Webhook WhatsApp';
+    }
+  }
+
+  const now = new Date().toISOString();
+  const formattedPhone = `+${cleanDigits}`;
+  const deliveryMode: 'API_DIRECT' | 'QUEUED_OUTBOX' = deliveredDirectly ? 'API_DIRECT' : 'QUEUED_OUTBOX';
+
+  whatsappOutbox.unshift({
+    id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    messageId: messageId || '',
+    to: formattedPhone,
+    recipientName,
+    senderName,
+    content: formattedWhatsappText,
+    createdAt: now,
+    status: deliveredDirectly ? 'DELIVERED' : 'QUEUED',
+  });
+
+  return {
+    deliveredDirectly,
+    provider,
+    gatewayError,
+    formattedPhone,
+    formattedText: formattedWhatsappText,
+    deliveryMode,
+    gatewayConfigured: Boolean((cloudToken && phoneNumberId) || webhookUrl),
+    sentAt: now,
+  };
+}
+
 app.post('/api/chat/push-whatsapp', async (req, res) => {
   const {
     messageId,
@@ -1414,92 +1568,12 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
     return;
   }
 
-  const formattedWhatsappText =
-    `🕊️ *Vases Connect — Message fraternel*\n` +
-    `De : *${finalSenderName}*\n\n` +
-    `« ${finalContent} »\n\n` +
-    `_Envoyé directement depuis votre messagerie Vases Connect._`;
-
-  let deliveredDirectly = false;
-  let provider: 'whatsapp_cloud' | 'webhook' | 'server_outbox' = 'server_outbox';
-  let gatewayError: string | undefined;
-
-  const cloudToken = process.env.WHATSAPP_CLOUD_TOKEN;
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL;
-  const webhookSecret = process.env.WHATSAPP_WEBHOOK_SECRET;
-
-  // 1. Tentative d'envoi direct via Meta WhatsApp Cloud API (serveur -> WhatsApp sans quitter la plateforme)
-  if (cloudToken && phoneNumberId) {
-    try {
-      const waResp = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cloudToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: cleanDigits,
-          type: 'text',
-          text: { body: formattedWhatsappText },
-        }),
-      });
-      if (waResp.ok) {
-        deliveredDirectly = true;
-        provider = 'whatsapp_cloud';
-      } else {
-        const errText = await waResp.text();
-        gatewayError = `WhatsApp Cloud API (${waResp.status}): ${errText.slice(0, 140)}`;
-      }
-    } catch (err) {
-      gatewayError = err instanceof Error ? err.message : 'Erreur réseau WhatsApp Cloud API';
-    }
-  } else if (webhookUrl) {
-    // 2. Tentative d'envoi direct via Passerelle Webhook configurée (Evolution API / Twilio / n8n / Make)
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (webhookSecret) {
-        headers.Authorization = `Bearer ${webhookSecret}`;
-      }
-      const whResp = await fetch(webhookUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          to: cleanDigits,
-          phoneFormatted: `+${cleanDigits}`,
-          recipientName: finalRecipientName,
-          senderName: finalSenderName,
-          message: finalContent,
-          formattedText: formattedWhatsappText,
-          messageId: existingMsg?.id || messageId,
-          source: 'Vases Connect',
-        }),
-      });
-      if (whResp.ok) {
-        deliveredDirectly = true;
-        provider = 'webhook';
-      } else {
-        gatewayError = `Passerelle Webhook (${whResp.status})`;
-      }
-    } catch (err) {
-      gatewayError = err instanceof Error ? err.message : 'Erreur passerelle Webhook WhatsApp';
-    }
-  }
-
-  const now = new Date().toISOString();
-  const formattedPhone = `+${cleanDigits}`;
-  const deliveryMode: 'API_DIRECT' | 'QUEUED_OUTBOX' = deliveredDirectly ? 'API_DIRECT' : 'QUEUED_OUTBOX';
-
-  whatsappOutbox.unshift({
-    id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    messageId: existingMsg?.id || messageId || '',
-    to: formattedPhone,
-    recipientName: finalRecipientName,
+  const delivery = await deliverWhatsAppMessage({
+    cleanDigits,
     senderName: finalSenderName,
+    recipientName: finalRecipientName,
     content: finalContent,
-    createdAt: now,
-    status: deliveredDirectly ? 'DELIVERED' : 'QUEUED',
+    messageId: existingMsg?.id || messageId,
   });
 
   let updatedMessage: MemberChatMessage | undefined = existingMsg;
@@ -1507,9 +1581,9 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
     updatedMessage = {
       ...memberMessages[existingIdx],
       pushedToWhatsApp: true,
-      pushedToWhatsAppAt: now,
-      whatsAppDeliveryMode: deliveryMode,
-      whatsAppTargetPhone: formattedPhone,
+      pushedToWhatsAppAt: delivery.sentAt,
+      whatsAppDeliveryMode: delivery.deliveryMode,
+      whatsAppTargetPhone: delivery.formattedPhone,
     };
     memberMessages[existingIdx] = updatedMessage;
   } else if (senderId && recipientId) {
@@ -1519,13 +1593,13 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
       senderName: finalSenderName,
       recipientId,
       recipientName: finalRecipientName,
-      recipientPhone: formattedPhone,
+      recipientPhone: delivery.formattedPhone,
       content: finalContent,
-      createdAt: now,
+      createdAt: delivery.sentAt,
       pushedToWhatsApp: true,
-      pushedToWhatsAppAt: now,
-      whatsAppDeliveryMode: deliveryMode,
-      whatsAppTargetPhone: formattedPhone,
+      pushedToWhatsAppAt: delivery.sentAt,
+      whatsAppDeliveryMode: delivery.deliveryMode,
+      whatsAppTargetPhone: delivery.formattedPhone,
     });
     updatedMessage = resMsg.message;
   }
@@ -1542,14 +1616,383 @@ app.post('/api/chat/push-whatsapp', async (req, res) => {
 
   res.json({
     success: true,
-    deliveredDirectly,
-    provider,
-    phoneFormatted: formattedPhone,
-    formattedText: formattedWhatsappText,
-    gatewayConfigured: Boolean((cloudToken && phoneNumberId) || webhookUrl),
-    gatewayError,
+    deliveredDirectly: delivery.deliveredDirectly,
+    provider: delivery.provider,
+    phoneFormatted: delivery.formattedPhone,
+    formattedText: delivery.formattedText,
+    gatewayConfigured: delivery.gatewayConfigured,
+    gatewayError: delivery.gatewayError,
     message: updatedMessage,
   });
+});
+
+// ==========================================
+// DIFFUSION GÉNÉRALE DU PASTEUR (BOÎTE MEMBRE + WHATSAPP EN 1 CLIC)
+// ==========================================
+app.get('/api/pastor/broadcasts', (_req, res) => {
+  res.json({
+    broadcasts: pastorBroadcasts,
+    gatewayConfigured: isWhatsAppGatewayConfigured(),
+  });
+});
+
+app.post('/api/pastor/broadcast', async (req, res) => {
+  const body = req.body || {};
+  const rawContent = String(body.content || '').trim();
+  const title = body.title ? String(body.title).trim() : undefined;
+  const targetScope: PastorBroadcastTargetScope = body.targetScope || 'TOUS';
+  const targetFilterValue = body.targetFilterValue ? String(body.targetFilterValue).trim() : undefined;
+  const pushWhatsApp = body.pushWhatsApp !== false;
+
+  if (!rawContent) {
+    res.status(400).json({ error: 'Veuillez écrire le message pastoral à diffuser.' });
+    return;
+  }
+
+  ensurePastorMemberExists();
+
+  const senderId = String(body.senderId || PASTOR_USER_PROFILE.id).trim();
+  const senderName = String(
+    body.senderName || `Pasteur ${PASTOR_USER_PROFILE.firstName} ${PASTOR_USER_PROFILE.lastName}`
+  ).trim();
+  const senderPhoto = body.senderPhoto || PASTOR_USER_PROFILE.photoUrl;
+
+  // S'assurer que l'expéditeur existe dans members pour apparaître dans les boîtes de réception
+  if (!members.some((m) => m.id === senderId)) {
+    members.unshift({
+      ...PASTOR_USER_PROFILE,
+      id: senderId,
+      photoUrl: senderPhoto || PASTOR_USER_PROFILE.photoUrl,
+    });
+  }
+
+  // Construire la liste unifiée et dédupliquée de tous les membres de la plateforme
+  interface BroadcastTarget {
+    id: string;
+    name: string;
+    photo?: string;
+    phone?: string;
+    tribeId?: string;
+    departmentId?: string;
+  }
+
+  const targetMap = new Map<string, BroadcastTarget>();
+  const seenPhones = new Set<string>();
+
+  const registerTarget = (t: BroadcastTarget) => {
+    if (!t.id || t.id === senderId) return;
+    const digits = normalizePhoneDigits(t.phone);
+    if (targetMap.has(t.id)) {
+      const existing = targetMap.get(t.id)!;
+      if (!existing.phone && t.phone) existing.phone = t.phone;
+      if (!existing.tribeId && t.tribeId) existing.tribeId = t.tribeId;
+      if (!existing.departmentId && t.departmentId) existing.departmentId = t.departmentId;
+      return;
+    }
+    if (digits && seenPhones.has(digits)) {
+      // Déjà couvert par son profil principal
+      for (const existing of targetMap.values()) {
+        if (normalizePhoneDigits(existing.phone) === digits) {
+          if (!existing.tribeId && t.tribeId) existing.tribeId = t.tribeId;
+          if (!existing.departmentId && t.departmentId) existing.departmentId = t.departmentId;
+          break;
+        }
+      }
+      return;
+    }
+    if (digits) seenPhones.add(digits);
+    targetMap.set(t.id, t);
+  };
+
+  for (const m of members) {
+    if (m.id === senderId || m.role === 'PASTEUR') continue;
+    registerTarget({
+      id: m.id,
+      name: `${m.firstName} ${m.lastName}`.trim(),
+      photo: m.photoUrl,
+      phone: m.whatsappNumber || m.phone,
+      tribeId: m.tribeId,
+      departmentId: m.departmentId,
+    });
+  }
+
+  for (const tm of tribeMembers) {
+    const uid = tm.userId || `tm-user-${tm.id}`;
+    registerTarget({
+      id: uid,
+      name: `${tm.prenom} ${tm.nom}`.trim(),
+      photo: tm.photoUrl,
+      phone: tm.numero,
+      tribeId: tm.tribeId,
+    });
+  }
+
+  for (const dept of departments) {
+    for (const dm of dept.membersList || []) {
+      const uid = dm.memberId || `dept-user-${dm.id}`;
+      registerTarget({
+        id: uid,
+        name: `${dm.prenom} ${dm.nom}`.trim(),
+        photo: dm.photoUrl,
+        phone: dm.telephone,
+        departmentId: dept.id,
+      });
+    }
+  }
+
+  for (const fi of familleInscriptions) {
+    const uid = fi.userId || `fam-user-${fi.id}`;
+    registerTarget({
+      id: uid,
+      name: `${fi.prenom} ${fi.nom}`.trim(),
+      phone: fi.whatsapp || fi.telephone,
+    });
+  }
+
+  let targets = Array.from(targetMap.values());
+
+  if (targetScope === 'AVEC_WHATSAPP') {
+    targets = targets.filter((t) => normalizePhoneDigits(t.phone).length >= 8);
+  } else if (targetScope === 'TRIBU' && targetFilterValue) {
+    targets = targets.filter((t) => t.tribeId === targetFilterValue);
+  } else if (targetScope === 'DEPARTEMENT' && targetFilterValue) {
+    targets = targets.filter((t) => t.departmentId === targetFilterValue);
+  }
+
+  let targetLabel = 'Tous les membres de la plateforme';
+  if (targetScope === 'AVEC_WHATSAPP') {
+    targetLabel = 'Membres avec WhatsApp renseigné';
+  } else if (targetScope === 'TRIBU' && targetFilterValue) {
+    const tr = tribes.find((x) => x.id === targetFilterValue);
+    targetLabel = tr ? `Tribu ${tr.name}` : `Tribu (${targetFilterValue})`;
+  } else if (targetScope === 'DEPARTEMENT' && targetFilterValue) {
+    const dp = departments.find((x) => x.id === targetFilterValue);
+    targetLabel = dp ? `Département ${dp.name}` : `Département (${targetFilterValue})`;
+  }
+
+  const broadcastId = `bcast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const createdAt = new Date().toISOString();
+  const inboxText = title ? `📢 ${title}\n\n${rawContent}` : rawContent;
+
+  const recipientStatuses: PastorBroadcastRecipientStatus[] = [];
+  const createdMessages: { target: BroadcastTarget; msg: MemberChatMessage; cleanDigits: string }[] = [];
+
+  // 1. Diffusion instantanée dans la boîte de réception de chaque membre (DB + WebSocket)
+  for (const target of targets) {
+    const msgId = `msg-bcast-${broadcastId}-${target.id}`;
+    const cleanDigits = normalizePhoneDigits(target.phone);
+    const formattedPhone = cleanDigits ? `+${cleanDigits}` : target.phone;
+
+    const { message } = upsertMemberChatMessage({
+      id: msgId,
+      senderId,
+      senderName,
+      senderPhoto,
+      senderPhone: PASTOR_USER_PROFILE.phone,
+      recipientId: target.id,
+      recipientName: target.name,
+      recipientPhoto: target.photo,
+      recipientPhone: formattedPhone,
+      content: inboxText,
+      createdAt,
+      broadcastId,
+      broadcastTitle: title,
+    });
+
+    const event = { type: 'chat:message', message };
+    sendToUserSockets(target.id, event);
+    sendToUserSockets(senderId, event);
+
+    createdMessages.push({ target, msg: message, cleanDigits });
+  }
+
+  // 2. Poussée automatique vers WhatsApp par lots contrôlés (sans quitter la plateforme)
+  let whatsappDirectCount = 0;
+  let whatsappQueuedCount = 0;
+  let missingPhoneCount = 0;
+
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < createdMessages.length; i += BATCH_SIZE) {
+    const batch = createdMessages.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async ({ target, msg, cleanDigits }): Promise<PastorBroadcastRecipientStatus> => {
+        if (!pushWhatsApp) {
+          return {
+            memberId: target.id,
+            memberName: target.name,
+            phone: target.phone,
+            inboxDelivered: true,
+            messageId: msg.id,
+            whatsappStatus: 'NOT_REQUESTED',
+          };
+        }
+
+        if (!cleanDigits || cleanDigits.length < 8) {
+          missingPhoneCount += 1;
+          return {
+            memberId: target.id,
+            memberName: target.name,
+            phone: target.phone,
+            inboxDelivered: true,
+            messageId: msg.id,
+            whatsappStatus: 'SKIPPED_NO_PHONE',
+          };
+        }
+
+        const delivery = await deliverWhatsAppMessage({
+          cleanDigits,
+          senderName,
+          recipientName: target.name,
+          content: rawContent,
+          messageId: msg.id,
+          isPastorBroadcast: true,
+          broadcastTitle: title,
+        });
+
+        const msgIdx = memberMessages.findIndex((m) => m.id === msg.id);
+        if (msgIdx !== -1) {
+          const updatedMsg: MemberChatMessage = {
+            ...memberMessages[msgIdx],
+            pushedToWhatsApp: true,
+            pushedToWhatsAppAt: delivery.sentAt,
+            whatsAppDeliveryMode: delivery.deliveryMode,
+            whatsAppTargetPhone: delivery.formattedPhone,
+          };
+          memberMessages[msgIdx] = updatedMsg;
+          const waEvent = { type: 'chat:whatsapp_pushed', message: updatedMsg };
+          sendToUserSockets(target.id, waEvent);
+          sendToUserSockets(senderId, waEvent);
+        }
+
+        if (delivery.deliveredDirectly) {
+          whatsappDirectCount += 1;
+        } else {
+          whatsappQueuedCount += 1;
+        }
+
+        return {
+          memberId: target.id,
+          memberName: target.name,
+          phone: target.phone,
+          whatsAppTargetPhone: delivery.formattedPhone,
+          inboxDelivered: true,
+          messageId: msg.id,
+          whatsappStatus: delivery.deliveredDirectly ? 'DIRECT' : 'QUEUED',
+          gatewayProvider: delivery.provider,
+          error: delivery.gatewayError,
+        };
+      })
+    );
+    recipientStatuses.push(...results);
+  }
+
+  const broadcastRecord: PastorBroadcastRecord = {
+    id: broadcastId,
+    title,
+    content: rawContent,
+    senderId,
+    senderName,
+    senderPhoto,
+    targetScope,
+    targetFilterValue,
+    targetLabel,
+    pushWhatsApp,
+    totalTargeted: targets.length,
+    inboxDeliveredCount: createdMessages.length,
+    whatsappDirectCount,
+    whatsappQueuedCount,
+    missingPhoneCount,
+    gatewayConfigured: isWhatsAppGatewayConfigured(),
+    recipients: recipientStatuses,
+    createdAt,
+  };
+
+  pastorBroadcasts.unshift(broadcastRecord);
+  saveStore();
+
+  sendToUserSockets(senderId, { type: 'pastor:broadcast_sent', broadcast: broadcastRecord });
+
+  res.json({
+    success: true,
+    broadcast: broadcastRecord,
+  });
+});
+
+app.post('/api/pastor/broadcasts/:id/push-whatsapp', async (req, res) => {
+  const { id } = req.params;
+  const idx = pastorBroadcasts.findIndex((b) => b.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Diffusion pastorale introuvable.' });
+    return;
+  }
+
+  const bcast = pastorBroadcasts[idx];
+  let whatsappDirectCount = 0;
+  let whatsappQueuedCount = 0;
+  let missingPhoneCount = 0;
+
+  const updatedRecipients: PastorBroadcastRecipientStatus[] = [];
+  for (const r of bcast.recipients) {
+    if (r.whatsappStatus === 'DIRECT') {
+      whatsappDirectCount += 1;
+      updatedRecipients.push(r);
+      continue;
+    }
+
+    const cleanDigits = normalizePhoneDigits(r.whatsAppTargetPhone || r.phone);
+    if (!cleanDigits || cleanDigits.length < 8) {
+      missingPhoneCount += 1;
+      updatedRecipients.push({ ...r, whatsappStatus: 'SKIPPED_NO_PHONE' });
+      continue;
+    }
+
+    const delivery = await deliverWhatsAppMessage({
+      cleanDigits,
+      senderName: bcast.senderName,
+      recipientName: r.memberName,
+      content: bcast.content,
+      messageId: r.messageId,
+      isPastorBroadcast: true,
+      broadcastTitle: bcast.title,
+    });
+
+    const msgIdx = memberMessages.findIndex((m) => m.id === r.messageId);
+    if (msgIdx !== -1) {
+      memberMessages[msgIdx] = {
+        ...memberMessages[msgIdx],
+        pushedToWhatsApp: true,
+        pushedToWhatsAppAt: delivery.sentAt,
+        whatsAppDeliveryMode: delivery.deliveryMode,
+        whatsAppTargetPhone: delivery.formattedPhone,
+      };
+    }
+
+    if (delivery.deliveredDirectly) whatsappDirectCount += 1;
+    else whatsappQueuedCount += 1;
+
+    updatedRecipients.push({
+      ...r,
+      whatsAppTargetPhone: delivery.formattedPhone,
+      whatsappStatus: delivery.deliveredDirectly ? 'DIRECT' : 'QUEUED',
+      gatewayProvider: delivery.provider,
+      error: delivery.gatewayError,
+    });
+  }
+
+  const updatedBroadcast: PastorBroadcastRecord = {
+    ...bcast,
+    pushWhatsApp: true,
+    whatsappDirectCount,
+    whatsappQueuedCount,
+    missingPhoneCount,
+    gatewayConfigured: isWhatsAppGatewayConfigured(),
+    recipients: updatedRecipients,
+  };
+
+  pastorBroadcasts[idx] = updatedBroadcast;
+  saveStore();
+
+  res.json({ success: true, broadcast: updatedBroadcast });
 });
 
 // ==========================================
